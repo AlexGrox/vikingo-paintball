@@ -127,8 +127,21 @@ for (const key of [...order, ...pageOnly]) {
   console.log(`/${key}/  ${title}`);
 }
 
-/* ---------- portada: enlaces reales a las secciones ---------- */
-fs.writeFileSync(path.join(SITE, 'index.html'), base.replace('<ul id="fallback-links"></ul>', `<ul id="fallback-links">${linksHtml}</ul>`));
+/* ---------- portada: enlaces reales a las secciones y descripción de Ajustes del sitio ---------- */
+let home = base.replace('<ul id="fallback-links"></ul>', `<ul id="fallback-links">${linksHtml}</ul>`);
+if (site.description) {
+  // «Descripción para Google (SEO)» del panel: antes solo se aplicaba al cargar con JavaScript y la portada
+  // seguía publicando la del archivo index.html (Google, WhatsApp y Facebook la leen sin ejecutar JavaScript).
+  // El resumen de X/Twitter es más corto a propósito y no se toca.
+  const d = esc(site.description.replace(/\s+/g, ' ').trim());
+  for (const re of [/<meta name="description" content="[^"]*" \/>/, /<meta property="og:description" content="[^"]*" \/>/]) {
+    if (!re.test(home)) throw new Error('No se encontró en index.html: ' + re);
+  }
+  home = home
+    .replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="${d}" />`)
+    .replace(/<meta property="og:description" content="[^"]*" \/>/, `<meta property="og:description" content="${d}" />`);
+}
+fs.writeFileSync(path.join(SITE, 'index.html'), home);
 
 /* ---------- sitemap ---------- */
 const lastmod = (content.updatedAt || new Date().toISOString()).slice(0, 10);
