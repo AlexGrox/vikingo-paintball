@@ -89,6 +89,8 @@ body.in-section #link-tip { display: none; }
 #crosshair.visible { opacity: 1; }
 #crosshair.target { color: var(--accent); }
 #crosshair.target svg { transform: rotate(45deg) scale(0.82); }
+#crosshair.enemy { color: #ff2b2b; } /* sobre el soldado */
+#crosshair.enemy svg { transform: rotate(45deg) scale(0.82); }
 #crosshair.fire svg { transform: scale(1.35); transition-duration: 0.05s; }
 
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 4; }

@@ -71,6 +71,7 @@ function frame(dir, side, out) {
   _z.crossVectors(_x, dir);
   return out.setFromRotationMatrix(_m.makeBasis(_x, dir, _z));
 }
+const UP = new THREE.Vector3(0, 1, 0);
 const segDir = (a, out) => out.set(0, -Math.cos(a), Math.sin(a)); // ángulo hacia delante desde la vertical
 const smooth = (v) => v * v * (3 - 2 * v);
 
@@ -210,13 +211,22 @@ export function buildSoldier(gltf, { shadows = false, legStretch = LEG_STRETCH }
     shoulderL: 'chest', armL: 'shoulderL', forearmL: 'armL', shoulderR: 'chest', armR: 'shoulderR', forearmR: 'armR',
   };
   let phase = 0, gait = 1, out = 0, outTarget = 0;
+  // puntería: el torso gira hacia la cámara para disparar aunque las piernas sigan corriendo en otra dirección
+  let aimW = 0, aimOn = false, aimYaw = 0, aimYawTarget = 0;
+  const AIM_MAX = 1.75; // giro máximo de la cintura para arriba (~100°)
+  const qAim = new THREE.Quaternion();
 
   /** ph: fase del paso; k: 1 corre, ~0,6 camina, 0 quieto; w: 0 apuntando, 1 eliminado (mano arriba) */
-  function pose(ph, k = 1, w = 0) {
+  function pose(ph, k = 1, w = 0, yaw = 0) {
     // cadera: gira con cada paso; el torso compensa y se inclina hacia delante (el rifle sigue apuntando)
     D.hips.copy(q.setFromEuler(e.set(0.05 * k, 0.16 * Math.sin(ph) * k, 0))).multiply(rest.hips);
     D.spine.copy(q.setFromEuler(e.set(0.14 * k, -0.11 * Math.sin(ph) * k, 0.03 * Math.cos(ph) * k))).multiply(rest.spine);
     D.chest.copy(q.setFromEuler(e.set(0.02 * k, -0.04 * Math.sin(ph) * k, 0))).multiply(rest.chest);
+    if (yaw) {
+      // la columna toma parte del giro y el pecho lo completa: brazos, cabeza y rifle lo acompañan
+      D.spine.premultiply(qAim.setFromAxisAngle(UP, yaw * 0.45));
+      D.chest.premultiply(qAim.setFromAxisAngle(UP, yaw));
+    }
     for (const L of legs) {
       const p = ph + L.phase;
       const swing = Math.max(0, Math.cos(p + 0.25)); // pierna que vuelve hacia delante: rodilla muy flexionada
@@ -262,15 +272,26 @@ export function buildSoldier(gltf, { shadows = false, legStretch = LEG_STRETCH }
     const stride = THREE.MathUtils.lerp(WALK_STRIDE, STRIDE, THREE.MathUtils.clamp((speed - 1.6) / 2.2, 0, 1));
     phase = (phase + (dt * speed / stride) * Math.PI * 2) % (Math.PI * 2);
     out = THREE.MathUtils.clamp(out + Math.sign(outTarget - out) * dt * 2.2, 0, 1); // ~0,45 s para levantar la mano
-    pose(phase, gait, smooth(out));
+    aimW = THREE.MathUtils.clamp(aimW + (aimOn ? 1 : -1) * dt * 4, 0, 1); // ~0,25 s para girar y apuntar
+    aimYaw += (aimYawTarget - aimYaw) * Math.min(1, dt * 10);
+    pose(phase, gait, smooth(out), aimYaw * smooth(aimW) * (1 - out));
   }
 
   return {
     root, meshes, muzzle, update, pose,
     /** true: queda eliminado (levanta la mano y baja el rifle) */
     setOut(on) { outTarget = on ? 1 : 0; },
+    /** Apuntar hacia un punto del mundo (la cámara) girando el torso; on = false vuelve a mirar al frente */
+    aimAt(point, on) {
+      aimOn = on;
+      if (!on) return;
+      const local = root.worldToLocal(point.clone());
+      aimYawTarget = THREE.MathUtils.clamp(Math.atan2(local.x, local.z), -AIM_MAX, AIM_MAX);
+    },
+    /** ¿Ya terminó de girar hacia el blanco? */
+    aimReady: () => aimOn && aimW > 0.9 && Math.abs(aimYaw - aimYawTarget) < 0.12,
     /** Nueva pasada: corriendo y apuntando desde el primer cuadro */
-    start() { out = outTarget = 0; gait = 1; },
+    start() { out = outTarget = 0; gait = 1; aimW = 0; aimOn = false; aimYaw = aimYawTarget = 0; },
   };
 }
 

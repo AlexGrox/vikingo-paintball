@@ -2638,6 +2638,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     hovered = ud.section ? boards.find((b) => b.mesh === hit.object) : null;
     // la mira se marca sobre carteles y sobre los enlaces (placas de redes sociales y de ubicación)
     crosshair.classList.toggle('target', !!(ud.section || ud.link));
+    // y se pone roja sobre el soldado (si no hay nada delante de él)
+    const rHit = runner.hitTest(raycaster);
+    crosshair.classList.toggle('enemy', !!rHit && (!hit || rHit.distance < hit.distance));
     setLinkTip(ud.link || null);
     pointerDirty = false;
     return hit;

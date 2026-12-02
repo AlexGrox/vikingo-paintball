@@ -216,20 +216,23 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
   const axisA = new THREE.Vector3(), axisB = new THREE.Vector3(), onRay = new THREE.Vector3(), onAxis = new THREE.Vector3();
   function hitTest(raycaster) {
     if (!run || run.hit || !holder.visible || !soldier) return null;
+    // descarte rápido: si el rayo pasa lejos del cuerpo no hace falta revisar la malla
+    // (se llama en cada cuadro para pintar la mira de rojo)
+    const k = holder.scale.y;
+    axisA.copy(holder.position).addScaledVector(UPV, 0.25 * k);
+    axisB.copy(holder.position).addScaledVector(UPV, 1.8 * k);
+    const near = raycaster.ray.distanceSqToSegment(axisA, axisB, onRay, onAxis);
+    const dist = raycaster.ray.origin.distanceTo(onRay);
+    const pxPerM = window.innerHeight / (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    const reach = 0.2 * k + aimTolerancePx / pxPerM;
+    if (near > (1.2 * k + reach) ** 2) return null; // 1,2 m: alcanza la punta del rifle
     holder.updateMatrixWorld(true);
     // la pose cambia en cada cuadro: se recalculan las envolventes que usa el raycast
     for (const m of soldier.meshes) { m.computeBoundingBox(); m.computeBoundingSphere(); }
     let h = raycaster.intersectObjects(soldier.meshes, false)[0];
-    if (!h && aimTolerancePx) {
+    if (!h && aimTolerancePx && near <= reach * reach) {
       // margen de puntería: vale si la mira pasa a pocos píxeles del cuerpo (eje de los pies a la cabeza)
-      const k = holder.scale.y;
-      axisA.copy(holder.position).addScaledVector(UPV, 0.25 * k);
-      axisB.copy(holder.position).addScaledVector(UPV, 1.8 * k);
-      const d2 = raycaster.ray.distanceSqToSegment(axisA, axisB, onRay, onAxis);
-      const dist = raycaster.ray.origin.distanceTo(onRay);
-      const pxPerM = window.innerHeight / (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
-      const reach = 0.2 * k + aimTolerancePx / pxPerM;
-      if (d2 <= reach * reach) h = { point: onAxis.clone(), distance: dist };
+      h = { point: onAxis.clone(), distance: dist };
     }
     if (!h) return null;
     return { point: h.point.clone(), distance: h.distance, offset: h.point.clone().sub(holder.position) };
@@ -313,22 +316,25 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
       }
       soldier.update(dt, pace);
 
-      // los que avanzan hacia la cámara disparan ráfagas (solo en la portada y si se le ve)
+      // los que avanzan hacia la cámara disparan ráfagas (solo en la portada y si se le ve).
+      // Un instante antes giran el torso hacia la cámara y recién disparan cuando el rifle apunta;
+      // las piernas siguen corriendo hacia donde iban.
       if (run.approach && !run.hit && canShoot() && dist < 70) {
         run.nextBurst -= dt;
+        soldier.aimAt(camera.position, run.burstLeft > 0 || run.nextBurst < 0.35);
         if (run.nextBurst <= 0) {
           if (run.burstLeft === 0) {
             const vis = visibleAt(holder.position.x, holder.position.z);
             run.burstLeft = vis ? Math.floor(R(2, 4.99)) : 0;
             if (!vis) run.nextBurst = 0.4;
           }
-          if (run.burstLeft > 0) {
+          if (run.burstLeft > 0 && soldier.aimReady()) {
             fire();
             run.burstLeft--;
             run.nextBurst = run.burstLeft > 0 ? R(0.12, 0.2) : R(1.0, 2.0);
           }
         }
-      }
+      } else soldier.aimAt(null, false);
     },
   };
 }
