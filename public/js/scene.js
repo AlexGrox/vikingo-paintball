@@ -2015,8 +2015,17 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const crossMid = new THREE.Mesh(hLogGeo, crossMidMat); // travesaño bajo el tronco
   const ladder = new THREE.Group(); // escalera apoyada en la torre (origen en el pie, +Y hacia arriba)
   const rails = [new THREE.Mesh(vLogGeo, railMat), new THREE.Mesh(vLogGeo, railMat)];
-  const LADDER_RUNGS = 6;
-  const rungs = Array.from({ length: LADDER_RUNGS }, () => new THREE.Mesh(hLogGeo, rungMat));
+  // escalones: cuatro, cada uno hecho con la mitad de un tronco (cara plana hacia el frente, lado curvo hacia atrás, apoyado en los largueros)
+  const HALF_LOG_R = 0.065;
+  const halfLogGeo = (() => {
+    const half = new THREE.CylinderGeometry(HALF_LOG_R, HALF_LOG_R, 1, 16, 1, false, Math.PI / 2, Math.PI).rotateZ(Math.PI / 2); // abulta hacia -Z
+    const flat = new THREE.PlaneGeometry(1, 2 * HALF_LOG_R); // la cara plana (mira a +Z)
+    const uv = flat.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i)); // las vetas corren a lo largo del escalón
+    return mergeGeometries([half, flat]);
+  })();
+  const LADDER_RUNGS = 4;
+  const rungs = Array.from({ length: LADDER_RUNGS }, () => new THREE.Mesh(halfLogGeo, rungMat));
   ladder.add(...rails, ...rungs);
   gate.add(ladder);
   for (const o of [beam, postL, postR, crossTop, crossMid]) gate.add(o);
@@ -2281,10 +2290,11 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const ladLen = Math.hypot(midY, baseZ - topZ);
     ladder.position.set(0, 0, baseZ);
     ladder.rotation.x = -Math.atan2(baseZ - topZ, midY);
-    rails.forEach((r, i) => { r.scale.set(0.07, ladLen, 0.07); r.position.set((i ? 1 : -1) * ladW / 2, ladLen / 2, 0); });
-    rungs.forEach((r, i) => { r.scale.set(ladW, 0.05, 0.05); r.position.set(0, (ladLen * (i + 1)) / (LADDER_RUNGS + 1), 0); });
-    tile(railMat, ladLen, 0.07);
-    tile(rungMat, ladW, 0.05);
+    // largueros detrás de los escalones; los escalones sobresalen un poco a cada lado
+    rails.forEach((r, i) => { r.scale.set(0.08, ladLen, 0.08); r.position.set((i ? 1 : -1) * ladW / 2, ladLen / 2, -HALF_LOG_R - 0.035); });
+    rungs.forEach((r, i) => { r.scale.set(ladW + 0.16, 1, 1); r.position.set(0, (ladLen * (i + 1)) / (LADDER_RUNGS + 1), 0); });
+    tile(railMat, ladLen, 0.08);
+    tile(rungMat, ladW + 0.16, 2 * HALF_LOG_R);
 
     /* ----- carteles: la mitad a cada lado de la torre, colgados del tronco ----- */
     const nL = Math.floor(n / 2), nR = n - nL;
