@@ -660,17 +660,14 @@ function buildHopper() {
   h.add(tilt);
   add(shape(new THREE.SphereGeometry(1, 48, 32)), new THREE.MeshStandardMaterial({ color: 0x121315, roughness: 0.42, metalness: 0.12 }), 0, 0, 0, tilt);
 
-  // tapa blanca: un parche con la curva de la tolva (a ras de la superficie, no un aro levantado), con la boca oscura en el centro
-  const dir = new THREE.Vector3(0, 0.88, -0.4).normalize(); // arriba y algo atrás
+  // tapa gris: un parche con la curva de la tolva (a ras de la superficie, no un aro levantado).
+  // Queda en la cara que mira el jugador, hacia arriba y un poco a la derecha (la dirección está en el espacio de la marcadora
+  // —el jugador mira hacia +Z— y se pasa al de la tolva inclinada)
+  const dir = new THREE.Vector3(-0.1, 0.29, -0.95).normalize().applyAxisAngle(new THREE.Vector3(1, 0, 0), -TILT);
   const toDir = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-  const patch = (from, to, grow, mat) => { // franja esférica entre dos ángulos (en radianes) alrededor de `dir`
-    const g = new THREE.SphereGeometry(1, 40, 12, 0, Math.PI * 2, from, to - from).applyQuaternion(toDir);
-    return add(shape(g, grow), mat, 0, 0, 0, tilt);
-  };
-  const lidMat = new THREE.MeshStandardMaterial({ color: 0xe6e3da, roughness: 0.5, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  const mouthMat = new THREE.MeshStandardMaterial({ color: 0x1a1b1f, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  patch(0.38, 0.74, 1.02, lidMat); // aro blanco, apenas más alto que el cuerpo
-  patch(0, 0.38, 1.008, mouthMat); // boca oscura, a ras: queda hundida respecto del aro
+  const lidGeo = new THREE.SphereGeometry(1, 40, 14, 0, Math.PI * 2, 0, 0.56).applyQuaternion(toDir);
+  const lidMat = new THREE.MeshStandardMaterial({ color: 0x575a60, roughness: 0.55, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  add(shape(lidGeo, 1.012), lidMat, 0, 0, 0, tilt);
 
   h.traverse((o) => o.isMesh && (o.castShadow = true));
   return h;
