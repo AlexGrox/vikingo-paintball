@@ -205,7 +205,7 @@ function openSiteSettings() {
       field('Facebook (opcional)', input(draft.site, 'facebook', { placeholder: 'Nombre de la página o enlace' }), false),
       field('TikTok (opcional)', input(draft.site, 'tiktok', { placeholder: '@usuario' }), false),
       field('Ubicación del campo', input(draft.site, 'mapsQuery', { placeholder: 'Dirección o coordenadas, p. ej. -31.4201, -64.1888' }), true,
-        'Se muestra en el mapa al disparar al pin de ubicación. Truco: en Google Maps, clic derecho sobre el campo → copiar las coordenadas.'),
+        'Se muestra en el mapa al disparar a la placa de ubicación. Truco: en Google Maps, clic derecho sobre el campo → copiar las coordenadas.'),
       field('Enlace de Google Maps (opcional)', input(draft.site, 'mapsUrl', { type: 'url', placeholder: 'https://maps.app.goo.gl/…' }), true,
         'Si lo pegas, el botón «Abrir en Google Maps» abrirá exactamente la ficha de tu campo.'),
       ...c.order.map((k) => field(`Cartel «${k}»`, input(draft.labels, k), false))

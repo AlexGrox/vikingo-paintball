@@ -1,9 +1,8 @@
 /* ==========================================================================
-   Enlaces dentro del escenario: se activan disparándoles.
-   - Pin de ubicación (derecha): abre el mapa del campo.
-   - Placas de redes sociales clavadas en la caja de palés (izquierda): WhatsApp, Instagram
-     y, si están configurados, Facebook y TikTok.
-   En pantallas verticales la caja queda fuera de cámara: pin y placas se recolocan en el encuadre.
+   Enlaces dentro del escenario: placas redondas que se activan disparándoles,
+   clavadas en la caja de palés (izquierda): WhatsApp, Instagram, Facebook y TikTok
+   (si están configurados) y la ubicación del campo (abre el mapa).
+   En pantallas verticales la caja queda fuera de cámara: las placas van sobre una tabla en el encuadre.
    ========================================================================== */
 import * as THREE from 'three';
 import { drawBadgeCanvas } from './badges.js';
@@ -16,43 +15,20 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
   const addSolid = (m) => { solids.push(m); return m; };
   const removeSolid = (m) => { const i = solids.indexOf(m); if (i >= 0) solids.splice(i, 1); };
 
-  /* ---------------- pin de ubicación ---------------- */
-  const pin = new THREE.Group(); // apoyo (suelo o punto flotante)
-  const floater = new THREE.Group(); // sube, baja y gira
-  pin.add(floater);
-  {
-    const r = 0.27, yc = 0.62, a0 = THREE.MathUtils.degToRad(-40);
-    const prof = [new THREE.Vector2(0, 0)];
-    for (let i = 1; i <= 6; i++) { const t = i / 6; prof.push(new THREE.Vector2(r * Math.cos(a0) * t, (yc + r * Math.sin(a0)) * t)); }
-    for (let i = 1; i <= 16; i++) {
-      const a = a0 + ((Math.PI / 2 - a0) * i) / 16;
-      prof.push(new THREE.Vector2(Math.max(0.0001, r * Math.cos(a)), yc + r * Math.sin(a)));
-    }
-    const body = new THREE.Mesh(new THREE.LatheGeometry(prof, 32),
-      new THREE.MeshStandardMaterial({ color: 0xe53935, roughness: 0.32, metalness: 0.1, emissive: 0xb71c1c, emissiveIntensity: 0.35 }));
-    const dot = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.56, 28).rotateX(Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, emissive: 0xffffff, emissiveIntensity: 0.25 }));
-    dot.position.y = yc;
-    for (const m of [body, dot]) {
-      m.castShadow = true;
-      m.userData = { link: 'map', dynamic: true };
-      floater.add(addSolid(m));
-    }
-  }
-  // anillo en el suelo que late (invita a disparar)
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0xff3d2e, transparent: true, opacity: 0.6, depthWrite: false });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 48).rotateX(-Math.PI / 2), ringMat);
-  ring.position.y = 0.02;
-  pin.add(ring);
-  pin.scale.setScalar(1.35);
-  scene.add(pin);
-
-  /* ---------------- placas de redes sociales ---------------- */
+  /* ---------------- placas (redes sociales y ubicación) ---------------- */
   const badgeRoot = new THREE.Group(); // se cuelga de la caja (horizontal) o de la escena (vertical)
   const backing = new THREE.Mesh(new THREE.BoxGeometry(1, 0.46, 0.04), crate ? crate.children[0].material : metal);
   backing.castShadow = true;
   backing.position.z = -0.03; // detrás de las placas
   badgeRoot.add(backing);
+  // estacas que clavan la tabla en el césped (solo en pantallas verticales)
+  const legs = [0, 1].map(() => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1, 0.05), backing.material);
+    m.castShadow = true;
+    m.position.z = -0.06;
+    badgeRoot.add(m);
+    return m;
+  });
   const texCache = {};
   let badges = [];
   let current = '';
@@ -75,6 +51,10 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
     return texCache[kind];
   }
 
+  // en una fila; con más de 3 placas, en dos (no entrarían en la caja)
+  const perRowFor = (count) => (count > 3 ? Math.ceil(count / 2) : count);
+  const perRow = () => perRowFor(badges.length);
+
   function buildBadges(list) {
     for (const b of badges) { removeSolid(b.face); b.group.removeFromParent(); b.halo.material.dispose(); }
     badges = list.map((kind, i) => {
@@ -92,69 +72,68 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
         group.add(n);
       }
       group.traverse((o) => o.isMesh && (o.castShadow = true));
-      group.position.x = (i - (list.length - 1) / 2) * 0.4;
+      const per = perRowFor(list.length);
+      const row = Math.floor(i / per), col = i % per;
+      const inRow = Math.min(per, list.length - row * per);
+      group.position.x = (col - (inRow - 1) / 2) * 0.4;
+      group.position.y = list.length > per ? (row ? -0.2 : 0.2) : 0;
       group.rotation.z = (i % 2 ? 1 : -1) * 0.06; // clavadas a mano, algo torcidas
       group.userData.phase = i * 1.7;
       badgeRoot.add(group);
       addSolid(face);
       return { kind, group, face, halo: haloM, phase: i * Math.PI, wobble: 0, wobbleV: 0 }; // aros vecinos en contrafase
     });
-    backing.scale.x = list.length * 0.4 + 0.12;
+    const per = perRowFor(list.length);
+    backing.scale.set(per * 0.4 + 0.12, list.length > per ? 1.87 : 1, 1);
   }
 
-  let wide = true;
-  let spin = 0, spinV = 0; // giro del pin (se acelera al recibir un disparo)
   return {
-    pin,
-    /** Objeto 3D sobre el que se coloca el texto de ayuda de cada enlace (pin o placa) */
+    /** Objeto 3D sobre el que se coloca el texto de ayuda de cada enlace */
     anchor(kind) {
-      return kind === 'map' ? floater : badges.find((b) => b.kind === kind)?.face || null;
+      return badges.find((b) => b.kind === kind)?.face || null;
     },
-    /** Rehace las placas según las redes configuradas */
+    /** Rehace las placas según las redes configuradas (la ubicación va siempre, al final) */
     refresh(site) {
       const list = ['whatsapp', 'instagram'];
       if (site.facebook) list.push('facebook');
       if (site.tiktok) list.push('tiktok');
+      list.push('map');
       const key = list.join(',');
       if (key !== current) { current = key; buildBadges(list); }
     },
-    /** Coloca pin y placas según el encuadre */
+    /** Coloca las placas según el encuadre */
     layout(camera, homeY, homePitch = 0) {
       const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-      wide = camera.aspect >= 1.1;
-      if (wide) {
-        const d = 7, halfW = d * tan * camera.aspect;
-        pin.position.set(Math.min(halfW * 0.8, 6.2), 0, -d);
-        ring.visible = true;
+      if (camera.aspect >= 1.1) {
         // placas clavadas en la cara frontal de la caja
         if (crate && badgeRoot.parent !== crate) crate.add(badgeRoot);
-        badgeRoot.position.set(0.1, 0.6, crateFrontZ + 0.035);
+        // la caja queda cortada por el borde izquierdo de la pantalla: con 3 placas se corren a la derecha y se achican un poco
+        const three = perRow() === 3;
+        badgeRoot.position.set(three ? 0.25 : 0.1, 0.6, crateFrontZ + 0.035);
         badgeRoot.rotation.set(0, 0, 0);
         backing.visible = false;
-        badgeRoot.scale.setScalar(1);
+        legs.forEach((l) => (l.visible = false));
+        badgeRoot.scale.setScalar(three ? 0.9 : 1);
       } else {
-        // vertical: a los lados, por debajo del escudo y por encima de la marcadora
-        const d = 6, halfH = d * tan, halfW = halfH * camera.aspect;
-        const y = homeY + d * Math.tan(homePitch - Math.atan(0.08 * tan));
-        pin.position.set(halfW * 0.66, y - 0.55, -d);
-        ring.visible = false;
+        // vertical: tabla clavada en el césped, abajo a la izquierda (deja libre el horizonte,
+        // por donde cruza el soldado, y no tapa la marcadora de la derecha)
+        const d = 5, halfW = d * tan * camera.aspect;
         if (badgeRoot.parent !== scene) scene.add(badgeRoot);
-        const rows = badges.length > 2;
-        badgeRoot.position.set(-halfW * 0.6, y, -d);
-        badgeRoot.rotation.set(0, 0.25, 0);
-        badgeRoot.scale.setScalar(rows ? 1.15 : 1.5);
+        const sc = perRow() > 2 ? 1 : 1.5;
+        const halfBack = 0.23 * backing.scale.y, legH = 0.32;
+        badgeRoot.scale.setScalar(sc);
+        badgeRoot.position.set(-halfW * 0.56, (legH + halfBack) * sc, -d); // el suelo está en y = 0
+        badgeRoot.rotation.set(0, 0.2, 0);
         backing.visible = true;
+        legs.forEach((l, i) => {
+          l.visible = true;
+          l.scale.y = legH + 0.1; // se hunden un poco en el pasto
+          l.position.set((i ? 1 : -1) * (backing.scale.x / 2 - 0.14), -halfBack - (legH + 0.1) / 2, -0.06);
+        });
       }
     },
-    /** Animación: el pin flota y gira, el anillo late, las placas se balancean al recibir un disparo */
+    /** Animación: los aros dorados laten y las placas se balancean al recibir un disparo */
     update(t, dt) {
-      floater.position.y = (wide ? 0.25 : 0.1) + Math.sin(t * 2.2) * 0.06;
-      spin += (0.9 + spinV) * dt;
-      spinV *= Math.pow(0.05, dt);
-      floater.rotation.y = spin;
-      const p = (t * 0.8) % 1;
-      ring.scale.setScalar(1 + p * 0.9);
-      ringMat.opacity = 0.65 * (1 - p);
       for (const b of badges) {
         b.wobbleV += (-b.wobble * 60 - b.wobbleV * 5) * dt;
         b.wobble += b.wobbleV * dt;
@@ -166,11 +145,8 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
     },
     /** Reacción al impacto */
     hit(kind) {
-      if (kind === 'map') spinV += 14;
-      else {
-        const b = badges.find((x) => x.kind === kind);
-        if (b) b.wobbleV += 3.5;
-      }
+      const b = badges.find((x) => x.kind === kind);
+      if (b) b.wobbleV += 3.5;
     },
   };
 }

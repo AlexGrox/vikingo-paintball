@@ -1905,7 +1905,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     crateFrontZ = D / 2 + 0.0175;
   }
 
-  /* ----- enlaces en el escenario: pin de ubicación y placas de redes sociales ----- */
+  /* ----- enlaces en el escenario: placas de redes sociales y de ubicación ----- */
   const links = createLinks3D({ scene, solids, crate: crateGroup, crateFrontZ, maxAniso: sharpAniso });
 
   /* ----- estaciones de cada sección ----- */
@@ -2411,7 +2411,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   let pointerDirty = true;
   let hovered = null;
 
-  /* ----- texto sobre el pin de ubicación y las placas de redes al apuntarles ----- */
+  /* ----- texto sobre las placas de redes y de ubicación al apuntarles ----- */
   const LINK_TIPS = {
     map: 'Ver ubicación', whatsapp: 'Escribinos por WhatsApp', instagram: 'Seguinos en Instagram',
     facebook: 'Seguinos en Facebook', tiktok: 'Seguinos en TikTok',
@@ -2428,7 +2428,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     linkTip.classList.toggle('on', !!kind);
     if (kind) { linkTip.textContent = LINK_TIPS[kind] || kind; placeLinkTip(); }
   }
-  /** Lo coloca centrado justo por encima del ícono (el pin flota y las placas se balancean: se recalcula cada cuadro) */
+  /** Lo coloca centrado justo por encima del ícono (las placas se balancean: se recalcula cada cuadro) */
   function placeLinkTip() {
     const obj = links.anchor(linkKind);
     if (!obj || (mode !== 'home' && !WALK.active)) return setLinkTip(null);
@@ -2636,7 +2636,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     else raycaster.ray.at(60, aimPoint);
     const ud = hit ? hit.object.userData : {};
     hovered = ud.section ? boards.find((b) => b.mesh === hit.object) : null;
-    // la mira se marca sobre carteles y sobre los enlaces (pin de ubicación, redes sociales)
+    // la mira se marca sobre carteles y sobre los enlaces (placas de redes sociales y de ubicación)
     crosshair.classList.toggle('target', !!(ud.section || ud.link));
     setLinkTip(ud.link || null);
     pointerDirty = false;

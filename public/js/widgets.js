@@ -1,5 +1,5 @@
 /* Widgets que se abren al disparar a los enlaces del escenario:
-   mapa del campo (pin de ubicación) y redes sociales (placas de la caja). */
+   mapa del campo y redes sociales (placas de la caja). */
 import { el, modal } from './ui.js';
 import { store } from './store.js';
 import { drawBadgeCanvas } from './badges.js';

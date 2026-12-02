@@ -64,7 +64,7 @@ button { font: inherit; color: inherit; }
 }
 body.in-section #board-labels { display: none; }
 
-/* texto que aparece sobre el pin de ubicación y las placas de redes al apuntarles */
+/* texto que aparece sobre las placas de redes y de ubicación al apuntarles */
 #link-tip {
   position: fixed; left: 0; top: 0; z-index: 5; pointer-events: none; white-space: nowrap;
   padding: 6px 14px; border-radius: 999px; border: 2px solid var(--accent);
