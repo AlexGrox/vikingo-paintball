@@ -2015,11 +2015,11 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const crossMid = new THREE.Mesh(hLogGeo, crossMidMat); // travesaño bajo el tronco
   const ladder = new THREE.Group(); // escalera apoyada en la torre (origen en el pie, +Y hacia arriba)
   const rails = [new THREE.Mesh(vLogGeo, railMat), new THREE.Mesh(vLogGeo, railMat)];
-  // escalones: cuatro, cada uno hecho con la mitad de un tronco (cara plana hacia el frente, lado curvo hacia atrás, apoyado en los largueros)
+  // escalones: cuatro, cada uno hecho con la mitad de un tronco (lado curvo hacia el frente, cara plana contra los largueros)
   const HALF_LOG_R = 0.065;
   const halfLogGeo = (() => {
-    const half = new THREE.CylinderGeometry(HALF_LOG_R, HALF_LOG_R, 1, 16, 1, false, Math.PI / 2, Math.PI).rotateZ(Math.PI / 2); // abulta hacia -Z
-    const flat = new THREE.PlaneGeometry(1, 2 * HALF_LOG_R); // la cara plana (mira a +Z)
+    const half = new THREE.CylinderGeometry(HALF_LOG_R, HALF_LOG_R, 1, 16, 1, false, -Math.PI / 2, Math.PI).rotateZ(Math.PI / 2); // abulta hacia +Z (el frente)
+    const flat = new THREE.PlaneGeometry(1, 2 * HALF_LOG_R).rotateY(Math.PI); // la cara plana (mira a -Z, hacia los largueros)
     const uv = flat.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i)); // las vetas corren a lo largo del escalón
     return mergeGeometries([half, flat]);
@@ -2290,8 +2290,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const ladLen = Math.hypot(midY, baseZ - topZ);
     ladder.position.set(0, 0, baseZ);
     ladder.rotation.x = -Math.atan2(baseZ - topZ, midY);
-    // largueros detrás de los escalones; los escalones sobresalen un poco a cada lado
-    rails.forEach((r, i) => { r.scale.set(0.08, ladLen, 0.08); r.position.set((i ? 1 : -1) * ladW / 2, ladLen / 2, -HALF_LOG_R - 0.035); });
+    // largueros pegados a la cara plana de los escalones (por detrás); los escalones sobresalen un poco a cada lado
+    rails.forEach((r, i) => { r.scale.set(0.08, ladLen, 0.08); r.position.set((i ? 1 : -1) * ladW / 2, ladLen / 2, -0.04); });
     rungs.forEach((r, i) => { r.scale.set(ladW + 0.16, 1, 1); r.position.set(0, (ladLen * (i + 1)) / (LADDER_RUNGS + 1), 0); });
     tile(railMat, ladLen, 0.08);
     tile(rungMat, ladW + 0.16, 2 * HALF_LOG_R);
