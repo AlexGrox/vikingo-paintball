@@ -206,7 +206,32 @@ function uploadName(file) {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${base || 'archivo'}${ext}`;
 }
 
+/* Las fotos se reducen y pasan a WebP antes de subirlas: una foto de celular de 3-5 MB queda en ~150 KB
+   y la web carga mucho más rápido. No se tocan los GIF animados, los SVG ni las fotos que ya son livianas. */
+const IMG_MAX_SIDE = 1600;
+const IMG_SKIP_BELOW = 150 * 1024;
+async function optimizeImage(file) {
+  try {
+    if (!/^image\/(jpeg|png|webp|bmp)$/.test(file.type) || typeof createImageBitmap !== 'function') return file;
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const k = Math.min(1, IMG_MAX_SIDE / Math.max(bmp.width, bmp.height));
+    if (k === 1 && file.size <= IMG_SKIP_BELOW) { bmp.close?.(); return file; }
+    const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    bmp.close?.();
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/webp', 0.82));
+    if (!blob || blob.type !== 'image/webp' || (k === 1 && blob.size >= file.size)) return file;
+    const base = file.name.replace(/\.[^.]*$/, '') || 'foto';
+    return new File([blob], `${base}.webp`, { type: 'image/webp' });
+  } catch {
+    return file; // si algo falla se sube la original
+  }
+}
+
 export async function uploadFile(file, onProgress) {
+  file = await optimizeImage(file);
   if (store.mode === 'static') {
     if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
       throw new Error(`El archivo supera ${MAX_UPLOAD_MB} MB. Para vídeos, súbelos a YouTube y pega el enlace.`);

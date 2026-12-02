@@ -37,7 +37,7 @@ export const QUALITY = IS_MOBILE
       shadowEvery: 3, keepTree: (i) => i % 3 !== 2, keepTwig: (k) => k % 2 === 0, twigShadows: false,
       mist: 26, rays: 20, mistDetail: false, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4 }
   : { mobile: false, pixelRatio: 2, minPixelRatio: 1, antialias: true, shadowSize: 2048, softShadows: true,
-      shadowEvery: 1, keepTree: () => true, keepTwig: () => true, twigShadows: true,
+      shadowEvery: 2, keepTree: () => true, keepTwig: () => true, twigShadows: true,
       mist: 80, rays: 42, mistDetail: true, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10 };
 // Fondo fotográfico del escenario (public/img/fondo-bosque.jpg, a partir de fondo.png)
 const BACKDROP = {
@@ -1619,7 +1619,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     for (const s of stacks) colliders.push({ x: s.x, z: s.z, r: 0.62 });
     const total = stacks.reduce((a, s) => a + s.h, 0);
     // neumático real: banda de rodadura con dibujo, flancos y caucho negro (ver props.js)
-    const { geo: tireGeo, mat: tireMat } = tireAssets(QUALITY.mobile ? 32 : 64);
+    const { geo: tireGeo, mat: tireMat } = tireAssets(QUALITY.mobile ? 32 : 40);
     const tire = new THREE.InstancedMesh(tireGeo, tireMat, total);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
     let k = 0;

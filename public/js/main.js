@@ -322,6 +322,26 @@ async function start() {
 
   loader.classList.add('done');
   setTimeout(() => loader.remove(), 700);
+  prefetchPhotos();
+}
+
+/* En PC, con la escena ya andando, las fotos de las secciones se bajan de a una en segundo plano
+   (sin competir con el juego): al abrir Reservas, Tienda… ya están en la caché del navegador.
+   No se hace en celulares, con «ahorro de datos» ni con conexiones lentas. */
+function prefetchPhotos() {
+  const conn = navigator.connection;
+  if (matchMedia('(pointer: coarse)').matches || conn?.saveData || /(^|slow-)2g|3g/.test(conn?.effectiveType || '')) return;
+  const urls = [...new Set(JSON.stringify(store.content).match(/uploads\/[^"\\]+\.(?:webp|jpe?g|png|gif|jfif)/gi) || [])];
+  let i = 0;
+  const next = () => {
+    if (i >= urls.length || document.visibilityState === 'hidden') return;
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = img.onerror = () => setTimeout(next, 300);
+    img.src = mediaUrl(urls[i++]);
+  };
+  const go = () => ('requestIdleCallback' in window ? requestIdleCallback(next, { timeout: 5000 }) : next());
+  setTimeout(go, 3000);
 }
 
 start();

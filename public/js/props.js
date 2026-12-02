@@ -86,7 +86,7 @@ const TIRE_PROFILE = [
 export const TIRE_HEIGHT = 0.3;
 
 let tireCache = null;
-/** @param {number} segments vueltas del torno: 64 en PC; en celular 32 (el dibujo de la banda es textura: no se pierde detalle y hay la mitad de triángulos en los 135 neumáticos) */
+/** @param {number} segments vueltas del torno: 40 en PC; en celular 32 (el dibujo de la banda es textura: no se pierde detalle y hay menos triángulos en los 135 neumáticos, que son lo que más pesa del escenario) */
 export function tireAssets(segments = 64) {
   if (tireCache) return tireCache;
   const { geo, arc } = lathe(TIRE_PROFILE, segments, 30);

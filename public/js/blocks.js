@@ -128,7 +128,7 @@ export const BLOCK_TYPES = {
     render(b, ctx) {
       const fig = el('figure.media.w-' + (b.width || 'normal'), { style: { position: 'relative' } });
       if (b.src) {
-        const img = el('img', { src: mediaUrl(b.src), alt: b.alt || '', loading: 'lazy' });
+        const img = el('img', { src: mediaUrl(b.src), alt: b.alt || '', loading: 'lazy', decoding: 'async' });
         fig.append(!ctx.editing && b.link ? el('a', { href: b.link, target: /^https?:/.test(b.link) ? '_blank' : null, rel: 'noopener' }, img) : img);
       } else if (ctx.editing) {
         fig.append(el('div.placeholder', {}, icon('image', 34), 'Sin imagen'));
@@ -213,7 +213,7 @@ export const BLOCK_TYPES = {
     render(b, ctx) {
       const grid = el('div.gallery');
       b.images.forEach((im, i) => {
-        const img = el('img', { src: mediaUrl(im.src), alt: im.caption || '', loading: 'lazy' });
+        const img = el('img', { src: mediaUrl(im.src), alt: im.caption || '', loading: 'lazy', decoding: 'async' });
         if (!ctx.editing) img.addEventListener('click', () => openLightbox(mediaUrl(im.src)));
         const fig = el('figure', {}, img);
         if (ctx.editing) {
@@ -254,7 +254,7 @@ export const BLOCK_TYPES = {
       const grid = el('div.cards');
       if (ctx.editing && ensureIds(b, uid)) ctx.changed(); // tienda: cada producto con su identificador
       b.items.forEach((it, i) => {
-        const media = el('div.card-img', {}, it.img ? el('img', { src: mediaUrl(it.img), alt: it.title || '', loading: 'lazy' }) : el('div.noimg', {}, icon('image', 48)));
+        const media = el('div.card-img', {}, it.img ? el('img', { src: mediaUrl(it.img), alt: it.title || '', loading: 'lazy', decoding: 'async' }) : el('div.noimg', {}, icon('image', 48)));
         if (!it.img && !ctx.editing) media.hidden = true;
         // fotos: la principal (img) y las extra (photos); al tocarla se abre el visor con todas
         const photos = [it.img, ...(it.photos || [])].filter(Boolean);
@@ -302,7 +302,7 @@ export const BLOCK_TYPES = {
           // fotos extra: hacer principal o quitar
           if ((it.photos || []).length) {
             card.insertBefore(el('div.card-thumbs', {}, it.photos.map((src, pi) => el('figure', {},
-              el('img', { src: mediaUrl(src), alt: '', loading: 'lazy' }),
+              el('img', { src: mediaUrl(src), alt: '', loading: 'lazy', decoding: 'async' }),
               el('div.thumb-tools', {},
                 iconBtn('star', 'Usar como foto principal', () => { it.photos[pi] = it.img; it.img = src; ctx.changed(); ctx.rerender(); }),
                 iconBtn('trash', 'Quitar esta foto', () => { it.photos.splice(pi, 1); if (!it.photos.length) delete it.photos; ctx.changed(); ctx.rerender(); }, 'danger'))))),
