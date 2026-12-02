@@ -106,6 +106,10 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
   let spin = 0, spinV = 0; // giro del pin (se acelera al recibir un disparo)
   return {
     pin,
+    /** Objeto 3D sobre el que se coloca el texto de ayuda de cada enlace (pin o placa) */
+    anchor(kind) {
+      return kind === 'map' ? floater : badges.find((b) => b.kind === kind)?.face || null;
+    },
     /** Rehace las placas según las redes configuradas */
     refresh(site) {
       const list = ['whatsapp', 'instagram'];

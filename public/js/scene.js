@@ -2128,6 +2128,36 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   let pointerActive = false;
   let pointerDirty = true;
   let hovered = null;
+
+  /* ----- texto sobre el pin de ubicación y las placas de redes al apuntarles ----- */
+  const LINK_TIPS = {
+    map: 'Ver ubicación', whatsapp: 'Escribinos por WhatsApp', instagram: 'Seguinos en Instagram',
+    facebook: 'Seguinos en Facebook', tiktok: 'Seguinos en TikTok',
+  };
+  const linkTip = document.createElement('div');
+  linkTip.id = 'link-tip';
+  linkTip.setAttribute('aria-hidden', 'true');
+  canvas.after(linkTip);
+  let linkKind = null;
+  const tipBox = new THREE.Box3(), tipV = new THREE.Vector3();
+  function setLinkTip(kind) {
+    if (kind === linkKind) return;
+    linkKind = kind;
+    linkTip.classList.toggle('on', !!kind);
+    if (kind) { linkTip.textContent = LINK_TIPS[kind] || kind; placeLinkTip(); }
+  }
+  /** Lo coloca centrado justo por encima del ícono (el pin flota y las placas se balancean: se recalcula cada cuadro) */
+  function placeLinkTip() {
+    const obj = links.anchor(linkKind);
+    if (!obj || (mode !== 'home' && !WALK.active)) return setLinkTip(null);
+    tipBox.setFromObject(obj);
+    tipV.set((tipBox.min.x + tipBox.max.x) / 2, tipBox.max.y, (tipBox.min.z + tipBox.max.z) / 2).project(camera);
+    const r = canvas.getBoundingClientRect();
+    const w = linkTip.offsetWidth, h = linkTip.offsetHeight;
+    const x = Math.min(Math.max(r.left + ((tipV.x + 1) / 2) * r.width, w / 2 + 8), innerWidth - w / 2 - 8);
+    const y = r.top + ((1 - tipV.y) / 2) * r.height - 14; // 14 px de aire: queda por encima del aro dorado
+    linkTip.style.transform = `translate(${(x - w / 2).toFixed(1)}px, ${(y - h - 7).toFixed(1)}px)`;
+  }
   let navigating = false;
   let lastShot = 0;
   let shotCount = 0;
@@ -2265,6 +2295,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     endWalk();
     if (tween) tween.resolve(false);
     hovered = null;
+    setLinkTip(null);
     crosshair.classList.remove('target', 'visible');
     return new Promise((resolve) => {
       if (instant) {
@@ -2295,7 +2326,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     pointerDirty = true;
   }
   const onMove = (e) => mode === 'home' && !WALK.active && setPointer(e);
-  const onLeave = () => { if (!WALK.active) crosshair.classList.remove('visible'); };
+  const onLeave = () => { if (!WALK.active) { crosshair.classList.remove('visible'); setLinkTip(null); } };
   const onDown = (e) => {
     if (WALK.active) { // recorriendo el campo: se dispara al centro (con el ratón; en el móvil, con la palanca derecha)
       if (e.pointerType === 'mouse' && e.button === 0) walkFire();
@@ -2324,6 +2355,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     hovered = ud.section ? boards.find((b) => b.mesh === hit.object) : null;
     // la mira se marca sobre carteles y sobre los enlaces (pin de ubicación, redes sociales)
     crosshair.classList.toggle('target', !!(ud.section || ud.link));
+    setLinkTip(ud.link || null);
     pointerDirty = false;
     return hit;
   }
@@ -2602,6 +2634,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     gunPivot.visible = gunAway < 0.97;
     stations.animate(t);
     links.update(t, dt);
+    if (linkKind) placeLinkTip();
     atmosphere.update(t);
     runner.update(dt);
     const kick = gunRecoil.userData.kick || 0;
