@@ -1,6 +1,6 @@
 /* ==========================================================================
    Escena 3D de la portada
-   - Campo de paintball (tierra, neumáticos, empalizada vikinga, árboles, caja)
+   - Campo de paintball (tierra, neumáticos, empalizada vikinga, caja)
    - Pórtico con 4 carteles de madera (menú) y escudo vikingo con el logo
    - Marcadora procedural en primera persona que apunta a la mira del ratón
    - Disparo de bolas de pintura con trayectoria, salpicadura y partículas
@@ -26,7 +26,8 @@ const SPLAT_HOLD = 4; // segundos que la mancha se ve nítida
 const SPLAT_SIZE = 0.5; // tamaño real de la mancha (m): la perspectiva la hace pequeña a lo lejos
 const SPLAT_FADE = 3; // segundos que tarda en desvanecerse
 const DEPTH = 9; // distancia del pórtico de carteles
-const HOME_POS = new THREE.Vector3(0, 1.6, 0); // posición de la cámara en la portada
+const HOME_POS = new THREE.Vector3(0, 1.15, 0); // posición de la cámara en la portada (baja, para mirar desde abajo hacia arriba)
+const HOME_PITCH = THREE.MathUtils.degToRad(9); // inclinación hacia arriba en la portada (perspectiva desde abajo hacia arriba)
 
 /* Perfil de calidad: en móviles se reduce lo que más cuesta sin cambiar el aspecto general.
    Además, la resolución se ajusta sola si los fotogramas por segundo bajan (ver frame()). */
@@ -34,11 +35,9 @@ const IS_MOBILE = (typeof matchMedia === 'function' && matchMedia('(pointer: coa
   || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 export const QUALITY = IS_MOBILE
   ? { mobile: true, pixelRatio: 1.5, minPixelRatio: 1, antialias: true, shadowSize: 1024, softShadows: false,
-      shadowEvery: 3, keepTree: (i) => i % 3 !== 2, keepTwig: (k) => k % 2 === 0, twigShadows: false,
-      mist: 26, rays: 20, mistDetail: false, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4, grass: 4000 }
+      shadowEvery: 3, mist: 26, rays: 20, mistDetail: false, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4, grass: 2200 }
   : { mobile: false, pixelRatio: 2, minPixelRatio: 1, antialias: true, shadowSize: 2048, softShadows: true,
-      shadowEvery: 2, keepTree: () => true, keepTwig: () => true, twigShadows: true,
-      mist: 80, rays: 42, mistDetail: true, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10, grass: 10000 };
+      shadowEvery: 2, mist: 80, rays: 42, mistDetail: true, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10, grass: 10000 };
 // Fondo fotográfico del escenario (public/img/fondo-pinos.webp: pinar con cielo, foto de Pexels 22504409 con el cielo
 // prolongado hacia arriba —espejo suavizado y más azul— para que, al mirar hacia arriba al caminar, no se vea el borde de la foto)
 const BACKDROP = {
@@ -226,7 +225,8 @@ function grassGroundTexture(maxAniso) {
   // la textura de tierra anterior consumía 99 224 números del generador compartido: se avanzan igual
   // para que el resto del escenario mantenga exactamente su distribución
   for (let i = 0; i < 99224; i++) sharedRnd();
-  const N = 512;
+  const N = QUALITY.mobile ? 256 : 512;
+  const s = N / 512;
   const [c, g] = makeCanvas(N, N);
   g.fillStyle = '#36672a';
   g.fillRect(0, 0, N, N);
@@ -241,16 +241,17 @@ function grassGroundTexture(maxAniso) {
     }
   };
   for (let i = 0; i < 34; i++) {
-    const x = R(0, N), y = R(0, N), r = R(28, 110), k = local();
+    const x = R(0, N), y = R(0, N), r = R(28, 110) * s, k = local();
     if (k < 0.4) blob(x, y, r, 'rgba(108,168,52,.30)'); // pasto más claro
     else if (k < 0.8) blob(x, y, r, 'rgba(22,66,24,.38)'); // más oscuro
     else blob(x, y, r, 'rgba(160,150,70,.22)'); // algo seco
   }
   // briznas vistas desde arriba
-  for (let i = 0; i < 16000; i++) {
-    const x = R(0, N), y = R(0, N), a = -Math.PI / 2 + R(-0.9, 0.9), len = R(3, 8);
+  const bladesN = QUALITY.mobile ? 6000 : 16000;
+  for (let i = 0; i < bladesN; i++) {
+    const x = R(0, N), y = R(0, N), a = -Math.PI / 2 + R(-0.9, 0.9), len = R(3, 8) * s;
     g.strokeStyle = `hsla(${R(78, 110)}, ${R(34, 56)}%, ${R(17, 44)}%, ${R(0.35, 0.8)})`;
-    g.lineWidth = R(0.7, 1.5);
+    g.lineWidth = Math.max(0.5, R(0.7, 1.5) * s);
     for (const ox of [-N, 0, N]) {
       if (x + ox < -10 || x + ox > N + 10) continue;
       g.beginPath();
@@ -263,7 +264,7 @@ function grassGroundTexture(maxAniso) {
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(110, 110);
-  t.anisotropy = maxAniso;
+  t.anisotropy = QUALITY.mobile ? Math.min(maxAniso, 2) : maxAniso;
   return { map: t };
 }
 
@@ -272,7 +273,7 @@ function grassGroundTexture(maxAniso) {
 function tuftTexture(maxAniso) {
   const local = mulberry32(8812);
   const R = (a, b) => a + (b - a) * local();
-  const W = 256, H = 256;
+  const W = QUALITY.mobile ? 128 : 256, H = W;
   const [c, g] = makeCanvas(W, H);
   const blades = 15;
   for (let i = 0; i < blades; i++) {
@@ -280,7 +281,7 @@ function tuftTexture(maxAniso) {
     const centered = 1 - Math.abs(x0 / W - 0.5) * 1.3; // las hojas del centro, más altas
     const hgt = H * R(0.55, 0.98) * (0.65 + 0.35 * centered);
     const lean = R(-0.32, 0.32) * hgt;
-    const wBase = R(7, 13);
+    const wBase = R(7, 13) * (W / 256);
     const tipX = x0 + lean, tipY = H - hgt;
     const grd = g.createLinearGradient(0, H, 0, tipY);
     const hue = R(88, 108);
@@ -297,7 +298,7 @@ function tuftTexture(maxAniso) {
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = Math.min(maxAniso, 4);
+  t.anisotropy = QUALITY.mobile ? 1 : Math.min(maxAniso, 4);
   return t;
 }
 
@@ -1601,7 +1602,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   scene.environmentIntensity = 0.55;
 
   const camera = new THREE.PerspectiveCamera(55, 1, 0.03, 400);
-  camera.position.set(0, 1.6, 0);
+  camera.position.copy(HOME_POS);
+  camera.rotation.set(HOME_PITCH, 0, 0, 'YXZ');
   scene.add(camera);
 
   /* ----- cielo ----- */
@@ -1688,7 +1690,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const colliders = []; // obstáculos redondos {x, z, r} que frenan al jugador al recorrer el campo
 
   /* ----- suelo ----- */
-  const groundGeo = new THREE.PlaneGeometry(320, 320, 160, 160).rotateX(-Math.PI / 2);
+  const SEG = QUALITY.mobile ? 80 : 160;
+  const BLOCK = QUALITY.mobile ? 8 : 10;
+  const groundGeo = new THREE.PlaneGeometry(320, 320, SEG, SEG).rotateX(-Math.PI / 2);
   {
     const pos = groundGeo.attributes.position;
     const colors = [];
@@ -1705,16 +1709,20 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     groundGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     groundGeo.computeVertexNormals();
   }
-  const groundMat = new THREE.MeshStandardMaterial({ ...grassGroundTexture(maxAniso), vertexColors: true, roughness: 1 });
+  // en móvil usa MeshLambertMaterial (sin cálculo PBR/IBL por píxel); se compensa levemente el color para igualar la luz difusa
+  const groundTex = grassGroundTexture(maxAniso);
+  const groundMat = QUALITY.mobile
+    ? new THREE.MeshLambertMaterial({ ...groundTex, vertexColors: true, color: new THREE.Color(1.12, 1.12, 1.12) })
+    : new THREE.MeshStandardMaterial({ ...groundTex, vertexColors: true, roughness: 1 });
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.receiveShadow = true;
   scene.add(ground);
   {
-    // Para los rayos (puntería, impactos) el suelo se parte en bloques de 20 × 20 m: cada rayo solo revisa los
-    // triángulos de los bloques que cruza (unos cientos) y no los 51.200 del suelo entero, que costaba más que
+    // Para los rayos (puntería, impactos) el suelo se parte en bloques: cada rayo solo revisa los
+    // triángulos de los bloques que cruza (unos cientos) y no los del suelo entero, que costaba más que
     // todo el resto del escenario junto (en un celular, más de un fotograma por rayo). No se dibujan: el suelo
     // que se ve sigue siendo el mismo.
-    const SEG = 160, BLOCK = 10, NB = SEG / BLOCK;
+    const NB = SEG / BLOCK;
     const index = groundGeo.index.array, pos = groundGeo.attributes.position;
     const lists = Array.from({ length: NB * NB }, () => []);
     for (let tri = 0; tri < SEG * SEG * 2; tri++) {
@@ -1808,7 +1816,6 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   }
 
   /* ----- empalizada vikinga ----- */
-  let palisadeLogs = null;
   {
     const pts = [];
     const seg = (x1, z1, x2, z2) => {
@@ -1820,7 +1827,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     seg(6, -27, 17, -23);
     seg(-6, -27, -6, -31);
     seg(6, -27, 6, -31);
-    const logs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.18, 1, 12), logMat, pts.length);
+    // la empalizada usa textura de corteza (troncos sin desbastar)
+    const bark = barkTextures();
+    const pm = bark.map.clone(), pn = bark.normal.clone();
+    for (const t of [pm, pn]) { t.repeat.set(1, 2.6); t.needsUpdate = true; }
+    const palisadeMat = new THREE.MeshStandardMaterial({ map: pm, normalMap: pn, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95 });
+    const logs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.18, 1, 12), palisadeMat, pts.length);
     const tips = new THREE.InstancedMesh(new THREE.ConeGeometry(0.17, 0.45, 9), logMat, pts.length);
     const m = new THREE.Matrix4();
     pts.forEach(([x, z, h], i) => {
@@ -1833,97 +1845,6 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     logs.castShadow = tips.castShadow = true;
     logs.receiveShadow = true;
     scene.add(solid(logs), solid(tips));
-    palisadeLogs = logs; // recibirá la corteza de los pinos más abajo
-  }
-
-  /* ----- árboles ----- */
-  {
-    // Pinos como los del fondo fotográfico: troncos altos y gruesos (la punta queda fuera de la vista),
-    // corteza con relieve y ramitas secas a lo largo del tronco.
-    const N = 140;
-    const bark = barkTextures();
-    // la empalizada usa la misma corteza (troncos sin desbastar)
-    if (palisadeLogs) {
-      const pm = bark.map.clone(), pn = bark.normal.clone();
-      for (const t of [pm, pn]) { t.repeat.set(1, 2.6); t.needsUpdate = true; }
-      palisadeLogs.material = new THREE.MeshStandardMaterial({ map: pm, normalMap: pn, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95 });
-    }
-    // perfil del tronco (radio relativo, altura relativa): base ensanchada, estrechamiento suave y punta
-    const profile = [[1.3, 0], [1.0, 0.012], [0.9, 0.04], [0.78, 0.25], [0.66, 0.55], [0.52, 0.8], [0.32, 0.94], [0.04, 1]]
-      .map(([r, y]) => new THREE.Vector2(r, y));
-    const trunkGeo = new THREE.LatheGeometry(profile, 12);
-    {
-      // LatheGeometry reparte la V de la textura por puntos del perfil: rehacerla por altura real
-      // (si no, la corteza sale aplastada en la base y estirada arriba)
-      const pos = trunkGeo.attributes.position, uv = trunkGeo.attributes.uv;
-      for (let k = 0; k < uv.count; k++) uv.setY(k, pos.getY(k));
-      uv.needsUpdate = true;
-    }
-    const trunkMat = new THREE.MeshStandardMaterial({ map: bark.map, normalMap: bark.normal, normalScale: new THREE.Vector2(1.4, 1.4), roughness: 0.95 });
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, N);
-
-    // ramita: cilindro afinado con la base en el origen, apuntando a +Y
-    const twigGeo = new THREE.CylinderGeometry(0.25, 1, 1, 5).translate(0, 0.5, 0);
-    const twigMat = new THREE.MeshStandardMaterial({ map: bark.map, roughness: 1, color: 0x8a7a68 });
-    const twigData = [];
-    let drawn = 0;
-
-    const m = new THREE.Matrix4(), col = new THREE.Color(), q = new THREE.Quaternion();
-    const UPY = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(), sub = new THREE.Vector3(), p = new THREE.Vector3();
-    const radiusAt = (t) => { // radio relativo del perfil a la altura relativa t
-      for (let k = 1; k < profile.length; k++) {
-        if (t <= profile[k].y) {
-          const a = profile[k - 1], b = profile[k];
-          return a.x + ((t - a.y) / (b.y - a.y)) * (b.x - a.x);
-        }
-      }
-      return 0.04;
-    };
-    for (let i = 0; i < N; i++) {
-      let x, z, tries = 0;
-      do {
-        if (i < 80) { x = R(-75, 75); z = R(-95, -38); }
-        else { const side = i % 2 ? 1 : -1; x = side * R(24, 55); z = R(-40, 6); }
-      } while (inClearZone(x, z, 2.5) && ++tries < 20);
-      const height = R(34, 48), radius = R(0.32, 0.55);
-      const gy = terrainHeight(x, z) - 0.3; // base del tronco algo enterrada (en ladera)
-      const keep = QUALITY.keepTree(i); // en móvil se dibujan ~2 de cada 3 (se calculan todos: el resto del escenario no cambia)
-      m.makeScale(radius, height, radius).setPosition(x, gy, z);
-      if (keep) { trunks.setMatrixAt(drawn, m); colliders.push({ x, z, r: radius * 1.25 + 0.1 }); }
-      col.setScalar(R(0.75, 1.1));
-      if (keep) trunks.setColorAt(drawn++, col);
-
-      // ramitas secas: más abundantes en la parte baja y media, como en un pinar
-      const nTwigs = Math.floor(R(9, 16));
-      for (let k = 0; k < nTwigs; k++) {
-        const t = R(0.06, 0.45);
-        const y = t * height;
-        const az = R(0, Math.PI * 2);
-        const rr = radiusAt(t) * radius;
-        const tilt = R(1.15, 1.85); // ~66°-106° desde la vertical: casi horizontales, algunas caídas
-        dir.set(Math.sin(tilt) * Math.cos(az), Math.cos(tilt), Math.sin(tilt) * Math.sin(az));
-        const len = R(0.6, 2.2) * (1 - t * 0.6);
-        const thick = R(0.025, 0.05);
-        p.set(x + Math.cos(az) * rr * 0.9, gy + y, z + Math.sin(az) * rr * 0.9);
-        const keepTwig = keep && QUALITY.keepTwig(k);
-        if (keepTwig) twigData.push({ p: p.clone(), dir: dir.clone(), len, thick });
-        // pequeña bifurcación a mitad de la rama
-        if (rnd() < 0.55) {
-          sub.copy(dir).applyAxisAngle(UPY, R(-0.7, 0.7)).add(new THREE.Vector3(0, R(-0.25, 0.35), 0)).normalize();
-          if (keepTwig) twigData.push({ p: p.clone().addScaledVector(dir, len * R(0.4, 0.65)), dir: sub.clone(), len: len * R(0.35, 0.55), thick: thick * 0.6 });
-        }
-      }
-    }
-    const twigs = new THREE.InstancedMesh(twigGeo, twigMat, twigData.length);
-    twigData.forEach((tw, k) => {
-      q.setFromUnitVectors(UPY, tw.dir);
-      m.compose(tw.p, q, new THREE.Vector3(tw.thick, tw.len, tw.thick));
-      twigs.setMatrixAt(k, m);
-    });
-    trunks.count = drawn;
-    trunks.castShadow = trunks.receiveShadow = true;
-    twigs.castShadow = QUALITY.twigShadows;
-    scene.add(solid(trunks), twigs);
   }
 
   /* ----- bruma en movimiento y rayos de sol, solo entre los árboles ----- */
@@ -1942,7 +1863,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     isClear: isClearArea,
     occluders: solids,
     spawnTries: QUALITY.spawnTries,
-    aimTolerancePx: QUALITY.mobile ? 0 : 6, // en PC, margen de puntería alrededor de la silueta
+    aimTolerancePx: QUALITY.mobile ? 0 : 6, // en PC, margen de puntería alrededor del soldado
+    shadows: !QUALITY.mobile,
     // solo dispara a la cámara en la portada y con la cámara quieta
     canShoot: () => mode === 'home' && !tween,
     onScreenHit: screenSplat,
@@ -1994,9 +1916,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
      ========================================================================== */
   const gate = new THREE.Group();
   scene.add(gate);
-  /* Torre del campo (ícono de Vikingo): dos postes altos con un tronco que la atraviesa de lado a lado,
-     del que cuelgan los carteles; arriba, entre los postes, cuelga el logo; una escalera apoyada al frente.
-     Las medidas se calculan en layout() según el encuadre de la pantalla. */
+  /* Torre del campo (ícono de Vikingo): cuatro postes altos formando una torre con soportes en "X" en la base
+     (atrás y a los costados), un tronco frontal del que cuelgan los carteles, travesaños arriba/costados,
+     el logo colgando al frente y una escalera apoyada al frente. Las medidas se calculan en layout(). */
   // madera curtida de la torre (textura y relieve compartidos; cada pieza tiene su copia para repetirla según su tamaño)
   const towerWood = weatheredWoodTextures(maxAniso);
   const towerMat = (tint) => {
@@ -2004,15 +1926,24 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     map.needsUpdate = bumpMap.needsUpdate = true;
     return new THREE.MeshStandardMaterial({ map, bumpMap, bumpScale: 2.6, roughness: 0.95, metalness: 0, color: tint });
   };
-  const postMat = towerMat(0xffffff), beamMat = towerMat(0xf3eee3), crossMat = towerMat(0xe9e1d0), crossMidMat = towerMat(0xe9e1d0);
+  const postMat = towerMat(0xffffff), postBackMat = towerMat(0xdcd4c6);
+  const beamMat = towerMat(0xf3eee3), crossMat = towerMat(0xe9e1d0), crossMidMat = towerMat(0xe9e1d0);
+  const frameMat = towerMat(0xe2d8c5), braceMat = towerMat(0xd8c3a2);
   const railMat = towerMat(0xd8c3a2), rungMat = towerMat(0xd8c3a2);
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1, 12).rotateZ(Math.PI / 2), beamMat);
-  const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.5, 1, 14), postMat); // radio = escala X/Z
+  const postGeo = new THREE.CylinderGeometry(0.46, 0.5, 1, 14);
+  const postL = new THREE.Mesh(postGeo, postMat); // postes delanteros (radio = escala X/Z)
   const postR = postL.clone();
+  const postBackL = new THREE.Mesh(postGeo, postBackMat); // postes traseros
+  const postBackR = postBackL.clone();
   const hLogGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 10).rotateZ(Math.PI / 2); // tronco horizontal: largo = escala X, grosor = Y/Z
   const vLogGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 8); // palo vertical: largo = escala Y, grosor = X/Z
   const crossTop = new THREE.Mesh(hLogGeo, crossMat); // travesaño de arriba, del que cuelga el logo
   const crossMid = new THREE.Mesh(hLogGeo, crossMidMat); // travesaño bajo el tronco
+  // largueros/travesaños que cierran la torre atrás y a los costados (a altura del tronco y arriba)
+  const towerFrames = Array.from({ length: 6 }, () => new THREE.Mesh(vLogGeo, frameMat));
+  // soportes en "X" en la base (2 diagonales + 1 travesaño superior por cara: trasera, izquierda y derecha)
+  const towerBraces = Array.from({ length: 9 }, () => new THREE.Mesh(vLogGeo, braceMat));
   const ladder = new THREE.Group(); // escalera apoyada en la torre (origen en el pie, +Y hacia arriba)
   const rails = [new THREE.Mesh(vLogGeo, railMat), new THREE.Mesh(vLogGeo, railMat)];
   // escalones: cuatro, cada uno hecho con la mitad de un tronco (lado curvo hacia el frente, cara plana contra los largueros)
@@ -2028,10 +1959,11 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const rungs = Array.from({ length: LADDER_RUNGS }, () => new THREE.Mesh(halfLogGeo, rungMat));
   ladder.add(...rails, ...rungs);
   gate.add(ladder);
-  for (const o of [beam, postL, postR, crossTop, crossMid]) gate.add(o);
-  for (const o of [beam, postL, postR, crossTop, crossMid, ...rails, ...rungs]) { o.castShadow = true; solid(o); }
+  const towerParts = [beam, postL, postR, postBackL, postBackR, crossTop, crossMid, ...towerFrames, ...towerBraces];
+  for (const o of towerParts) gate.add(o);
+  for (const o of [...towerParts, ...rails, ...rungs]) { o.castShadow = true; solid(o); }
 
-  const gatePosts = [{ x: 0, z: -DEPTH, r: 0.3 }, { x: 0, z: -DEPTH, r: 0.3 }];
+  const gatePosts = Array.from({ length: 4 }, () => ({ x: 0, z: -DEPTH, r: 0.3 }));
   colliders.push(...gatePosts);
   colliders.push({ x: STATIONS.reservas.prop[0], z: STATIONS.reservas.prop[1], r: 4.8 }); // casa larga
   colliders.push({ x: STATIONS.tienda.prop[0], z: STATIONS.tienda.prop[1], r: 2.8 }); // puesto de mercado
@@ -2178,9 +2110,13 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   {
     const card = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0); // ancho = escala X, alto = escala Y; la base en el suelo
     const tuftGeo = mergeGeometries([card, card.clone().rotateY(Math.PI / 2)]);
-    const grassMat = new THREE.MeshStandardMaterial({
-      map: tuftTexture(maxAniso), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: QUALITY.antialias, roughness: 1, metalness: 0,
-    });
+    const grassCommon = {
+      map: tuftTexture(maxAniso), side: THREE.DoubleSide, alphaTest: 0.45,
+      alphaToCoverage: !QUALITY.mobile && QUALITY.antialias,
+    };
+    const grassMat = QUALITY.mobile
+      ? new THREE.MeshLambertMaterial({ ...grassCommon, color: new THREE.Color(1.12, 1.12, 1.12) })
+      : new THREE.MeshStandardMaterial({ ...grassCommon, roughness: 1, metalness: 0 });
     grassMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = grassUni.uTime;
       shader.uniforms.uWind = grassUni.uWind;
@@ -2192,8 +2128,10 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
           float wob = sin( uTime * 2.1 + iw.x * 0.31 + iw.y * 0.23 ) * 0.6 + sin( uTime * 4.3 + iw.x * 0.83 - iw.y * 0.57 ) * 0.25;
           float h = uv.y; // 0 en la base, 1 en la punta: solo se mueve la parte alta
           float bend = ( gust * 0.75 + wob * gust * 0.5 ) * h * h * uWind * 0.16; // metros de desplazamiento en la punta
-          // el viento sopla en una dirección fija del mundo (se pasa al espacio de cada mechón)
-          transformed += inverse( mat3( instanceMatrix ) ) * ( vec3( 0.85, -0.08 * h, 0.5 ) * bend );`);
+          // el viento sopla en una dirección fija del mundo (se pasa al espacio de cada mechón usando la inversa ortogonal)
+          vec3 windW = vec3( 0.85, -0.08 * h, 0.5 ) * bend;
+          vec3 c0 = instanceMatrix[0].xyz, c1 = instanceMatrix[1].xyz, c2 = instanceMatrix[2].xyz;
+          transformed += vec3( dot( c0, windW ) / dot( c0, c0 ), dot( c1, windW ) / dot( c1, c1 ), dot( c2, windW ) / dot( c2, c2 ) );`);
       // el pasto se ilumina como una superficie horizontal, sin importar hacia dónde mire cada plano
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <normal_fragment_begin>',
@@ -2206,9 +2144,10 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const blades = new THREE.InstancedMesh(tuftGeo, grassMat, MAXN);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
     const up = new THREE.Vector3(0, 1, 0);
+    const xLim = QUALITY.mobile ? 24 : 42, zMin = QUALITY.mobile ? -36 : -64, zMax = QUALITY.mobile ? 4 : 6;
     let n = 0;
     for (let tries = 0; n < MAXN && tries < MAXN * 8; tries++) {
-      const x = Rg(-42, 42), z = Rg(-64, 6);
+      const x = Rg(-xLim, xLim), z = Rg(zMin, zMax);
       const dist = Math.hypot(x, z);
       if (dist < 2) continue; // nada pegado a la cámara
       if (rg() > clamp(1.25 - dist / 60, 0.15, 1)) continue; // más denso cerca, más ralo lejos
@@ -2229,7 +2168,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       n++;
     }
     blades.count = n;
-    blades.receiveShadow = true;
+    blades.receiveShadow = !QUALITY.mobile; // en móvil el suelo ya proyecta sombras sin recalcularlas por cada mechón
     blades.frustumCulled = false; // una sola llamada de dibujo y casi todo el campo está a la vista
     scene.add(blades);
   }
@@ -2244,7 +2183,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     camera.fov = aspect < 0.8 ? 72 : aspect < 1.3 ? 63 : 55;
     camera.updateProjectionMatrix();
 
-    const H = DEPTH * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const H = DEPTH * tanHalf;
     const W = H * aspect;
     layoutInfo = { W, H };
     const camY = HOME_POS.y;
@@ -2252,41 +2192,98 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     // 0 = pantalla vertical (celular) … 1 = apaisada ancha: el diseño se adapta entre ambos extremos
     const a = clamp((aspect - 0.8) / 0.5, 0, 1);
     const mix = (vertical, wide) => vertical + (wide - vertical) * a;
-    const yAt = (ndc) => camY + ndc * H; // altura del mundo para una altura de pantalla (-1 abajo … 1 arriba)
-    const beamY = yAt(mix(0.3, 0.38)); // tronco del que cuelgan los carteles (en PC lo bastante alto para no quedar tras la marcadora)
-    const topY = yAt(mix(0.8, 0.88)); // travesaño de arriba, del que cuelga el logo (en celular queda bajo el botón de los 100 disparos)
+    // altura del mundo a distancia DEPTH para una altura de pantalla (-1 abajo … 1 arriba), teniendo en cuenta la inclinación hacia arriba
+    const yAt = (ndc) => camY + DEPTH * Math.tan(HOME_PITCH + Math.atan(ndc * tanHalf));
+    const beamY = yAt(mix(0.76, 0.89)); // tronco del que cuelgan los carteles (arriba del encuadre para subir todo el menú)
+    const topY = yAt(mix(0.95, 1.12)); // travesaño superior que cierra la torre por encima del tronco
 
-    /* ----- torre: dos postes (más altos que la pantalla) ----- */
-    const tw = W * mix(0.12, 0.165); // medio ancho de la torre (hasta el borde exterior de los postes)
-    const pw = tw * 0.45; // grosor de cada poste
+    /* ----- torre: cuatro postes (dos adelante y dos detrás) + soportes en X en la base ----- */
+    const tw = W * mix(0.14, 0.165); // medio ancho de la torre (hasta el borde exterior de los postes)
+    const pw = tw * 0.30; // grosor de cada poste (permite distinguir los traseros detrás de los delanteros)
     const postX = tw - pw / 2; // eje de cada poste
     const gap = 2 * (tw - pw); // hueco entre postes
+    const towerD = Math.max(2 * postX, 2.5); // profundidad de la torre hacia atrás
+    const backZ = -DEPTH - towerD;
     const postH = yAt(1.35);
-    for (const [p, sx] of [[postL, -1], [postR, 1]]) {
+    const postLayout = [
+      [postL, -postX, -DEPTH],
+      [postR, postX, -DEPTH],
+      [postBackL, -postX, backZ],
+      [postBackR, postX, backZ],
+    ];
+    postLayout.forEach(([p, x, z], idx) => {
       p.scale.set(pw, postH, pw);
-      p.position.set(sx * postX, postH / 2, -DEPTH);
-      Object.assign(gatePosts[sx < 0 ? 0 : 1], { x: p.position.x, z: p.position.z, r: pw / 2 + 0.1 });
-    }
-    // el tronco atraviesa la torre de lado a lado y termina cerca de los bordes de la pantalla
+      p.position.set(x, postH / 2, z);
+      Object.assign(gatePosts[idx], { x, z, r: pw / 2 + 0.1 });
+    });
+    // el tronco atraviesa el frente de la torre de lado a lado y termina cerca de los bordes de la pantalla
     const beamLen = 2 * Math.min(W * 0.97, 11);
     beam.scale.set(beamLen, 1, 1);
     beam.position.set(0, beamY + 0.1, -DEPTH);
-    // travesaños entre los postes (por delante de ellos)
-    const cbT = Math.min(0.2, pw * 0.45);
+    // travesaños frontales entre los postes (por delante de ellos)
+    const cbT = Math.min(0.2, pw * 0.55);
     crossTop.scale.set(2 * postX, cbT, cbT);
     crossTop.position.set(0, topY, -DEPTH + 0.34);
-    const midY = beamY - 0.32;
+    // logo central colgado debajo del tronco principal, despejado del botón superior del voucher
+    const shieldY = yAt(mix(0.4, 0.48));
+    const Rs = Math.min(W * mix(0.17, 0.1), 1.9, (beamY - shieldY) * 0.45);
+    const chainLen = Math.max(0.25, beamY - shieldY - Rs);
+    const midY = shieldY - Rs - Math.max(0.18, 0.04 * H);
     crossMid.scale.set(2 * postX, cbT * 0.8, cbT * 0.8);
     crossMid.position.set(0, midY, -DEPTH + 0.3);
+    // Helper para ubicar troncos entre dos puntos 3D (travesaños de la torre y cruces en X)
+    const strutA = new THREE.Vector3(), strutB = new THREE.Vector3(), strutDir = new THREE.Vector3();
+    const UP_AXIS = new THREE.Vector3(0, 1, 0);
+    const placeStrut = (mesh, ax, ay, az, bx, by, bz, thick) => {
+      strutA.set(ax, ay, az);
+      strutB.set(bx, by, bz);
+      strutDir.subVectors(strutB, strutA);
+      const len = strutDir.length();
+      mesh.position.addVectors(strutA, strutB).multiplyScalar(0.5);
+      mesh.quaternion.setFromUnitVectors(UP_AXIS, strutDir.normalize());
+      mesh.scale.set(thick, len, thick);
+      return len;
+    };
+    const frameSpecs = [
+      [-postX, beamY + 0.1, backZ, postX, beamY + 0.1, backZ, cbT * 1.15], // viga trasera a altura del tronco
+      [-postX, topY, backZ, postX, topY, backZ, cbT], // travesaño trasero superior
+      [-postX, beamY + 0.1, -DEPTH, -postX, beamY + 0.1, backZ, cbT * 1.1], // lateral izq. medio
+      [postX, beamY + 0.1, -DEPTH, postX, beamY + 0.1, backZ, cbT * 1.1], // lateral der. medio
+      [-postX, topY, -DEPTH, -postX, topY, backZ, cbT], // lateral izq. superior
+      [postX, topY, -DEPTH, postX, topY, backZ, cbT], // lateral der. superior
+    ];
+    let frameLenRef = 1;
+    frameSpecs.forEach((s, i) => { frameLenRef = Math.max(frameLenRef, placeStrut(towerFrames[i], ...s)); });
+    // soportes en forma de "X" en la base (cara trasera y ambos costados) para estabilizar la torre
+    const braceH = Math.min(midY * 0.34, 1.55), braceY0 = 0.08, braceT = cbT * 0.9, off = braceT * 0.32;
+    const braceSpecs = [
+      // cara trasera
+      [-postX, braceY0, backZ + off, postX, braceH, backZ + off],
+      [postX, braceY0, backZ - off, -postX, braceH, backZ - off],
+      [-postX, braceH, backZ, postX, braceH, backZ],
+      // costado izquierdo
+      [-postX - off, braceY0, -DEPTH, -postX - off, braceH, backZ],
+      [-postX + off, braceY0, backZ, -postX + off, braceH, -DEPTH],
+      [-postX, braceH, -DEPTH, -postX, braceH, backZ],
+      // costado derecho
+      [postX + off, braceY0, -DEPTH, postX + off, braceH, backZ],
+      [postX - off, braceY0, backZ, postX - off, braceH, -DEPTH],
+      [postX, braceH, -DEPTH, postX, braceH, backZ],
+    ];
+    let braceLenRef = 1;
+    braceSpecs.forEach((s, i) => { braceLenRef = Math.max(braceLenRef, placeStrut(towerBraces[i], ...s, braceT)); });
     // la textura se repite según el tamaño de cada pieza: un «azulejo» mide el doble de largo que la vuelta del tronco
     const tile = (m, length, diameter) => { m.map.repeat.set(1, length / (2 * Math.PI * diameter)); m.bumpMap.repeat.copy(m.map.repeat); };
     tile(postMat, postH, pw);
+    tile(postBackMat, postH, pw);
     tile(beamMat, beamLen, 0.28);
     tile(crossMat, 2 * postX, cbT);
     tile(crossMidMat, 2 * postX, cbT * 0.8);
-    // escalera apoyada: el pie en el suelo, al frente; la punta descansa en el travesaño de abajo
-    const ladW = Math.max(0.4, gap * 0.8);
-    const topZ = -DEPTH + 0.42, baseZ = -DEPTH + 1.35;
+    tile(frameMat, frameLenRef, cbT);
+    tile(braceMat, braceLenRef, braceT);
+    // escalera apoyada: el pie más adelantado para que baje más y tenga mayor inclinación; la punta descansa en crossMid debajo del logo
+    const ladW = Math.max(0.4, gap * 0.72);
+    const topZ = -DEPTH + 0.42, baseZ = -DEPTH + mix(2.8, 3.4);
     const ladLen = Math.hypot(midY, baseZ - topZ);
     ladder.position.set(0, 0, baseZ);
     ladder.rotation.x = -Math.atan2(baseZ - topZ, midY);
@@ -2311,10 +2308,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       b.rig.scale.setScalar(bw);
     });
 
-    /* ----- logo colgante, arriba en el centro de la torre ----- */
-    const chainLen = Math.max(0.25, 0.045 * H);
-    const Rs = Math.min(W * mix(0.36, 0.105), 2.1, (topY - beamY - chainLen - 0.1 * H) / 2);
-    shield.pivot.position.set(0, topY, -DEPTH + 0.36);
+    /* ----- logo colgante desde el tronco principal, en el centro de la torre ----- */
+    shield.pivot.position.set(0, beamY, -DEPTH + 0.36);
     shield.body.scale.setScalar(Rs);
     shield.body.position.set(0, -(chainLen + Rs), 0);
     const ax = Rs * 0.3;
@@ -2326,7 +2321,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
 
     positionGun();
     if (WALK.active) centerCrosshair();
-    links.layout(camera, HOME_POS.y);
+    links.layout(camera, HOME_POS.y, HOME_PITCH);
     htmlLabels = QUALITY.mobile || camera.aspect < 1;
     // el encuadre de la estación depende del ancho de pantalla
     if (mode === 'station' && currentStation) stationPose = poseFor(currentStation);
@@ -2408,8 +2403,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
      Interacción
      ========================================================================== */
   const raycaster = new THREE.Raycaster();
-  const pointer = new THREE.Vector2(0, 0.15);
-  const aimPoint = new THREE.Vector3(0, 3, -DEPTH);
+  const pointer = new THREE.Vector2(0, 0.7);
+  const aimPoint = new THREE.Vector3(0, 6.2, -DEPTH);
   let pointerActive = false;
   let pointerDirty = true;
   let hovered = null;
@@ -2459,7 +2454,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   let gunAway = 0;
   const parallax = { x: 0, y: 0 };
   const UP = new THREE.Vector3(0, 1, 0);
-  const homeQ = new THREE.Quaternion();
+  const homeQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(HOME_PITCH, 0, 0, 'YXZ'));
 
   /* ----- recorrer el campo (modo caminar) -----
      La cámara se mueve a pie por el campo (WASD / palanca izquierda) y se gira con el ratón o la palanca derecha;
@@ -2522,7 +2517,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     WALK.active = true;
     WALK.x = HOME_POS.x;
     WALK.z = HOME_POS.z;
-    WALK.yaw = WALK.pitch = WALK.vx = WALK.vz = 0;
+    WALK.yaw = WALK.vx = WALK.vz = 0;
+    WALK.pitch = HOME_PITCH;
     pointer.set(0, 0);
     pointerActive = true;
     pointerDirty = true;
@@ -2698,9 +2694,10 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       const toCam = camera.position.clone().sub(ball.end).normalize();
       burst(ball.end, toCam, ball.color);
       playSplat(1);
-      runner.markHit();
+      // una sola baja por pasada: las bolas que llegan después (ya eliminado) manchan pero no cuentan
+      if (!runner.markHit()) return;
       if (onRunnerHit) onRunnerHit(); // el juego del voucher muestra su propio mensaje con el contador
-      else floatMessage('¡Le pegaste!');
+      else floatMessage('¡Baja!');
       return;
     }
     // volver a trazar al llegar (los carteles se mueven)
@@ -2881,7 +2878,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       parallax.x += (-pointer.x * 0.035 - parallax.x) * 0.05;
       parallax.y += (pointer.y * 0.02 - parallax.y) * 0.05;
       camera.position.copy(HOME_POS);
-      camera.quaternion.setFromEuler(new THREE.Euler(parallax.y, parallax.x, 0, 'YXZ'));
+      camera.quaternion.setFromEuler(new THREE.Euler(HOME_PITCH + parallax.y, parallax.x, 0, 'YXZ'));
     } else if (mode === 'station' && stationPose) {
       // respiración suave de la cámara mientras se lee la sección
       camera.position.copy(stationPose.pos).add(tmpV.set(Math.sin(t * 0.31) * 0.12, Math.sin(t * 0.47) * 0.06, Math.cos(t * 0.27) * 0.08));
@@ -2899,7 +2896,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       }
       if (!pointerActive) {
         // sin puntero (celular sin tocar): la mira se mece sola; a qué apunta se recalcula ~30 veces por segundo, no en cada fotograma
-        pointer.set(Math.sin(t * 0.5) * 0.12, 0.2 + Math.sin(t * 0.7) * 0.05);
+        pointer.set(Math.sin(t * 0.5) * 0.12, 0.7 + Math.sin(t * 0.7) * 0.05);
         if ((idleAimT += dt) >= 0.033) { idleAimT = 0; updateAim(); }
       } else if (pointerDirty) {
         updateAim();

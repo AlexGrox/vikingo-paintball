@@ -1,20 +1,22 @@
 /* ==========================================================================
-   Jugador en silueta que cruza corriendo entre los árboles.
-   - Un único jugador a la vez (un solo sprite y una sola textura: muy poca memoria).
-   - Cada pasada se genera delante de la cámara actual, a 22-55 m, solo por zonas de árboles.
+   Soldado 3D que cruza corriendo entre los árboles.
+   - Un único soldado a la vez (un solo modelo liviano: public/js/soldier.js).
+   - Cada pasada se genera delante de la cámara actual, a 18-70 m, solo por zonas de árboles.
    - Los troncos que quedan delante lo tapan; la niebla del escenario lo difumina con la distancia.
-   - Corre a izquierda o derecha (la hoja de fotogramas se voltea).
+   - Corre a izquierda o derecha, mirando hacia donde va.
    - Algunos avanzan en diagonal hacia la cámara: crecen al acercarse y disparan bolas
      que revientan en la pantalla (solo en la portada).
+   - Si le pegan, queda eliminado: levanta la mano, se da vuelta y se va caminando.
    ========================================================================== */
 import * as THREE from 'three';
 import { playWhoosh } from './audio.js';
+import { loadSoldier } from './soldier.js';
 
-const SHEET = { url: 'img/corredor-sheet.webp', cols: 4, rows: 4, frames: 16, fps: 24 };
-const HEIGHT = 2.3; // altura del sprite (m): antes 1,85
-const ASPECT = 0.9854; // alto / ancho de cada fotograma
+const SIZE = 1.1; // agrandado respecto de 1,85 m: se ve y se le pega como a la silueta de antes
 const SPEED = [3.8, 4.8]; // m/s (trote táctico)
 const PAUSE = [2, 5]; // segundos entre una pasada y la siguiente
+// eliminado: frena, levanta la mano, da media vuelta y se va caminando por donde vino
+const OUT = { stop: 0.4, turnEnd: 1.3, walk: 1.7, max: 10 }; // segundos / m/s / segundos como máximo
 export const PAINT = ['#ff3b1f', '#ffd60a', '#27e36b', '#1e90ff', '#ff2d92', '#b45cff', '#ff8a00', '#00e5ff'];
 const UPV = new THREE.Vector3(0, 1, 0);
 
@@ -27,52 +29,25 @@ const UPV = new THREE.Vector3(0, 1, 0);
  * @param {THREE.Object3D[]} o.occluders  objetos que pueden taparlo (para elegir recorridos visibles)
  * @param {()=>boolean} [o.canShoot]  si puede disparar a la cámara (solo en la portada)
  * @param {(x:number, y:number, color:string)=>void} [o.onScreenHit]  bola que revienta en pantalla (x, y en 0..1)
+ * @param {boolean} [o.shadows]  si el soldado proyecta sombra
  */
-export function createRunner({ scene, camera, isClear, groundHeight, occluders, canShoot = () => false, onScreenHit, spawnTries = 10, aimTolerancePx = 0 }) {
+export function createRunner({ scene, camera, isClear, groundHeight, occluders, canShoot = () => false, onScreenHit, spawnTries = 10, aimTolerancePx = 0, shadows = false }) {
   const R = (a, b) => a + (b - a) * Math.random();
 
-  const tex = new THREE.Texture();
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.repeat.set(1 / SHEET.cols, 1 / SHEET.rows);
-  const img = new Image();
-  let alpha = null; // transparencia de la hoja, para saber si un disparo cae sobre la silueta
-  img.onload = () => {
-    tex.image = img;
-    tex.needsUpdate = true;
-    try {
-      const c = document.createElement('canvas');
-      c.width = img.width;
-      c.height = img.height;
-      const g = c.getContext('2d', { willReadFrequently: true });
-      g.drawImage(img, 0, 0);
-      alpha = { data: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height };
-    } catch { /* sin acceso a los píxeles: se acepta el recuadro entero */ }
-  };
-  img.src = SHEET.url;
-
-  const mat = new THREE.SpriteMaterial({
-    map: tex,
-    color: 0x1c160f, // silueta oscura y cálida, como los troncos a contraluz
-    transparent: true,
-    alphaTest: 0.4, // escribe profundidad: la bruma que queda detrás no se dibuja encima
-  });
-  const sprite = new THREE.Sprite(mat);
-  sprite.center.set(0.5, 0.02); // los pies en el suelo
-  sprite.scale.set(HEIGHT / ASPECT, HEIGHT, 1);
-  sprite.visible = false;
-  sprite.renderOrder = 3; // por encima de los bancos de bruma (los troncos lo siguen tapando)
-  scene.add(sprite);
+  // el soldado aparece recién cuando termina de cargar el modelo
+  let soldier = null;
+  const holder = new THREE.Group();
+  holder.name = 'corredor';
+  holder.visible = false;
+  scene.add(holder);
+  loadSoldier({ shadows }).then((s) => {
+    soldier = s;
+    holder.add(s.root);
+  }).catch((err) => console.warn('No se pudo cargar el soldado 3D', err));
 
   let wait = R(1, 2.5); // primera aparición poco después de cargar
   let run = null;
   const f = new THREE.Vector3(), r = new THREE.Vector3(), p = new THREE.Vector3();
-
-  function setFrame(i, flip) {
-    const col = i % SHEET.cols, row = Math.floor(i / SHEET.cols);
-    // la silueta mira a la izquierda; para correr a la derecha se voltea la textura
-    tex.repeat.x = (flip ? -1 : 1) / SHEET.cols;
-    tex.offset.set((col + (flip ? 1 : 0)) / SHEET.cols, 1 - (row + 1) / SHEET.rows);
-  }
 
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector3();
@@ -120,6 +95,7 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
   /** Busca un recorrido entre árboles que la cámara vea al menos en parte.
    *  Tipos: "cruce" (de lado) y "avance" (en diagonal hacia la cámara: crece y dispara). */
   function spawn() {
+    if (!soldier) return false;
     camera.getWorldDirection(f);
     f.y = 0;
     if (f.lengthSq() < 1e-4) return false;
@@ -158,18 +134,17 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
         if (visibleAt(p.x, p.z, 65)) seen++;
       }
       if (seen * 2 < 8) continue;
-      // sentido en pantalla para voltear la silueta
-      const sx = ndc.copy(start).project(camera).x;
-      const ex = ndc.copy(end).project(camera).x;
       run = {
-        start, end, len, s: 0, anim: Math.random() * 10,
+        start, end, len, s: 0,
         speed: R(SPEED[0], SPEED[1]),
-        flip: ex > sx,
         approach,
         nextBurst: R(0.4, 1.2), // segundos hasta la primera ráfaga
         burstLeft: 0,
       };
-      sprite.visible = true;
+      run.heading = Math.atan2(end.x - start.x, end.z - start.z);
+      holder.rotation.y = run.heading; // mira hacia donde corre
+      holder.visible = true;
+      soldier.start();
       return true;
     }
     return false;
@@ -179,15 +154,10 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
   const BALL_SPEED = 34;
   const ballGeo = new THREE.SphereGeometry(0.045, 12, 8);
   const balls = [];
-  const camRight = new THREE.Vector3();
 
   function fire() {
-    // bocacha: delante del jugador (según hacia dónde mira en pantalla) a la altura de los hombros
-    camRight.setFromMatrixColumn(camera.matrixWorld, 0);
-    const w = sprite.scale.x, h = sprite.scale.y;
-    const muzzle = sprite.position.clone()
-      .addScaledVector(UPV, h * 0.8)
-      .addScaledVector(camRight, (run.flip ? 1 : -1) * w * 0.47);
+    // sale de la boca del rifle
+    const muzzle = soldier.muzzle.getWorldPosition(new THREE.Vector3());
     // objetivo: un punto de la pantalla; algunas bolas fallan y pasan de largo
     const hit = Math.random() < 0.6;
     const nx = hit ? R(-0.75, 0.75) : (Math.random() < 0.5 ? -1 : 1) * R(1.15, 1.6);
@@ -224,45 +194,45 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
     }
   }
 
-  /** ¿Hay silueta (no transparente) en ese punto del fotograma actual? u, v en 0..1 */
-  function solidAt(u01, v01) {
-    if (u01 < 0 || u01 > 1 || v01 < 0 || v01 > 1) return false;
-    const u = tex.offset.x + u01 * tex.repeat.x;
-    const v = tex.offset.y + v01 * tex.repeat.y;
-    const x = Math.min(alpha.w - 1, Math.max(0, Math.floor(u * alpha.w)));
-    const y = Math.min(alpha.h - 1, Math.max(0, Math.floor((1 - v) * alpha.h))); // la imagen va invertida (flipY)
-    return alpha.data[(y * alpha.w + x) * 4 + 3] >= 90;
-  }
-
-  /** ¿El rayo (ya preparado con setFromCamera) toca la silueta visible del jugador? */
+  /** ¿El rayo (ya preparado con setFromCamera) toca al soldado? */
+  const axisA = new THREE.Vector3(), axisB = new THREE.Vector3(), onRay = new THREE.Vector3(), onAxis = new THREE.Vector3();
   function hitTest(raycaster) {
-    if (!run || run.hit || !sprite.visible) return null;
-    const h = raycaster.intersectObject(sprite, false)[0];
-    if (!h || !h.uv) return null;
-    if (alpha && !solidAt(h.uv.x, h.uv.y)) {
-      // hueco transparente: con margen de puntería vale si la silueta está a pocos píxeles de la mira
-      if (!aimTolerancePx) return null;
-      const pxPerM = window.innerHeight / (2 * h.distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
-      let near = false;
-      for (let ring = 1; ring <= 2 && !near; ring++) {
-        const du = (aimTolerancePx * ring) / 2 / (sprite.scale.x * pxPerM), dv = (aimTolerancePx * ring) / 2 / (sprite.scale.y * pxPerM);
-        for (let k = 0; k < 8 && !near; k++) {
-          const a = (k * Math.PI) / 4;
-          near = solidAt(h.uv.x + Math.cos(a) * du, h.uv.y + Math.sin(a) * dv);
-        }
-      }
-      if (!near) return null;
+    if (!run || run.hit || !holder.visible || !soldier) return null;
+    holder.updateMatrixWorld(true);
+    // la pose cambia en cada cuadro: se recalculan las envolventes que usa el raycast
+    for (const m of soldier.meshes) { m.computeBoundingBox(); m.computeBoundingSphere(); }
+    let h = raycaster.intersectObjects(soldier.meshes, false)[0];
+    if (!h && aimTolerancePx) {
+      // margen de puntería: vale si la mira pasa a pocos píxeles del cuerpo (eje de los pies a la cabeza)
+      const k = holder.scale.y;
+      axisA.copy(holder.position).addScaledVector(UPV, 0.25 * k);
+      axisB.copy(holder.position).addScaledVector(UPV, 1.75 * k);
+      const d2 = raycaster.ray.distanceSqToSegment(axisA, axisB, onRay, onAxis);
+      const dist = raycaster.ray.origin.distanceTo(onRay);
+      const pxPerM = window.innerHeight / (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+      const reach = 0.2 * k + aimTolerancePx / pxPerM;
+      if (d2 <= reach * reach) h = { point: onAxis.clone(), distance: dist };
     }
-    return { point: h.point.clone(), distance: h.distance, offset: h.point.clone().sub(sprite.position) };
+    if (!h) return null;
+    return { point: h.point.clone(), distance: h.distance, offset: h.point.clone().sub(holder.position) };
   }
 
   return {
     hitTest,
     /** Posición actual del jugador (para que la bola lo siga en vuelo) */
-    position: () => (run && sprite.visible ? sprite.position : null),
-    /** Alcanzado: queda eliminado (ya no dispara) */
+    position: () => (run && holder.visible ? holder.position : null),
+    /** Alcanzado: queda eliminado (ya no dispara, levanta la mano y se va caminando).
+     *  Devuelve true solo la primera vez en cada pasada (una baja por pasada). */
     markHit() {
-      if (run) run.hit = true;
+      if (!run || run.hit) return false;
+      run.hit = true;
+      run.outT = 0;
+      // gira hacia el lado de la cámara: a mitad del giro queda de frente
+      const toCam = camera.position.clone().sub(holder.position);
+      const a = run.heading + Math.PI / 2;
+      run.turn = Math.sin(a) * toCam.x + Math.cos(a) * toCam.z >= 0 ? 1 : -1;
+      soldier.setOut(true);
+      return true;
     },
     update(dt) {
       updateBalls(dt);
@@ -271,28 +241,55 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
         if (wait <= 0 && !spawn()) wait = 0.12; // sin recorrido válido aún: seguir buscando en los próximos fotogramas
         return;
       }
-      run.s += run.speed * dt;
-      run.anim += dt;
-      if (run.s >= run.len) {
+      let pace = run.speed; // ritmo de las piernas (m/s)
+      let done = false;
+      if (!run.hit) {
+        run.s += run.speed * dt;
+        done = run.s >= run.len;
+      } else {
+        const t = (run.outT += dt);
+        if (t < OUT.stop) {
+          // frena de golpe en un par de pasos
+          pace = run.speed * (1 - t / OUT.stop);
+          run.s += pace * dt;
+        } else if (t < OUT.turnEnd) {
+          // media vuelta con pasitos en el lugar
+          pace = 1.1;
+          const u = (t - OUT.stop) / (OUT.turnEnd - OUT.stop);
+          holder.rotation.y = run.heading + run.turn * Math.PI * u * u * (3 - 2 * u);
+        } else {
+          // se va caminando por donde vino
+          pace = OUT.walk;
+          holder.rotation.y = run.heading + run.turn * Math.PI;
+          run.s -= OUT.walk * dt;
+          // termina al volver al inicio, al dejar de verse (tapado o fuera de cuadro) o por tiempo
+          run.checkT = (run.checkT || 0) + dt;
+          if (run.s <= 0 || t > OUT.max) done = true;
+          else if (run.checkT > 0.3) {
+            run.checkT = 0;
+            done = unseen(holder.position.x, holder.position.z);
+          }
+        }
+      }
+      if (done) {
         run = null;
-        sprite.visible = false;
+        holder.visible = false;
         wait = R(PAUSE[0], PAUSE[1]);
         return;
       }
-      sprite.position.lerpVectors(run.start, run.end, run.s / run.len);
-      sprite.position.y = groundHeight(sprite.position.x, sprite.position.z) - 0.05;
+      holder.position.lerpVectors(run.start, run.end, run.s / run.len);
+      holder.position.y = groundHeight(holder.position.x, holder.position.z) - 0.03;
       // la perspectiva ya lo agranda al acercarse; se refuerza un poco para que se note más
-      const dist = camera.position.distanceTo(sprite.position);
-      const k = THREE.MathUtils.clamp(1 + (48 - dist) * 0.007, 0.88, 1.22);
-      sprite.scale.set((HEIGHT / ASPECT) * k, HEIGHT * k, 1);
-      setFrame(Math.floor(run.anim * SHEET.fps * (run.speed / 4.3)) % SHEET.frames, run.flip);
+      const dist = camera.position.distanceTo(holder.position);
+      holder.scale.setScalar(SIZE * THREE.MathUtils.clamp(1 + (48 - dist) * 0.007, 0.88, 1.22));
+      soldier.update(dt, pace);
 
       // los que avanzan hacia la cámara disparan ráfagas (solo en la portada y si se le ve)
       if (run.approach && !run.hit && canShoot() && dist < 70) {
         run.nextBurst -= dt;
         if (run.nextBurst <= 0) {
           if (run.burstLeft === 0) {
-            const vis = visibleAt(sprite.position.x, sprite.position.z);
+            const vis = visibleAt(holder.position.x, holder.position.z);
             run.burstLeft = vis ? Math.floor(R(2, 4.99)) : 0;
             if (!vis) run.nextBurst = 0.4;
           }

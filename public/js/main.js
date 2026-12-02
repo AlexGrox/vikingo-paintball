@@ -264,7 +264,7 @@ async function start() {
         onRunnerHit: () => {
           soldierHits++;
           trackEvent('impacto_soldado');
-          if (!registerHit()) floatMessage('¡Le pegaste!'); // durante el juego del voucher muestra el contador
+          if (!registerHit()) floatMessage('¡Baja!'); // durante el juego del voucher muestra el contador
         },
         onFirstShot: () => {
           trackEvent('primer_disparo');

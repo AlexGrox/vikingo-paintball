@@ -228,7 +228,7 @@ export function clearScreenSplats() {
   if (root) root.replaceChildren();
 }
 
-/** Mensaje que sube desde el centro de la pantalla y se desvanece (p. ej. «¡Le pegaste!») */
+/** Mensaje que sube desde el centro de la pantalla y se desvanece (p. ej. «¡Baja!») */
 export function floatMessage(text) {
   const el = document.createElement('div');
   el.className = 'float-msg';

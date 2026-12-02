@@ -15,7 +15,7 @@ Las posiciones de cámara de cada estación están en `STATIONS` dentro de `publ
 
 El fondo del escenario es la foto `public/img/fondo-bosque.jpg` (pinar al atardecer), colocada como panorama curvo. La niebla, el cielo, el musgo y la luz dorada a contraluz usan sus colores. Se ajusta en `BACKDROP` dentro de `public/js/scene.js` (amplitud, altura del horizonte y posición del sol).
 
-Cada pocos segundos un jugador en silueta cruza corriendo entre los árboles (uno a la vez), en `public/js/runners.js`. Su animación es `public/img/corredor-sheet.webp`; el recorrido se elige para que se vea desde la cámara actual. Unos cruzan de lado y otros avanzan en diagonal hacia la cámara: crecen al acercarse y, en la portada, disparan ráfagas cuyas bolas revientan en la pantalla (`public/js/screen-splats.js`).
+Cada pocos segundos un soldado 3D con uniforme camuflado cruza corriendo entre los árboles (uno a la vez), en `public/js/runners.js`. El modelo es `public/models/soldado.glb` («Soldier» de KolosStudios, poly.pizza, licencia CC BY 3.0: el crédito figura al pie de las páginas); el camuflado y la carrera se hacen por código en `public/js/soldier.js`. El recorrido se elige para que se vea desde la cámara actual. Unos cruzan de lado y otros avanzan en diagonal hacia la cámara: crecen al acercarse y, en la portada, disparan ráfagas cuyas bolas revientan en la pantalla (`public/js/screen-splats.js`).
 
 La bruma en movimiento y los rayos de sol entre los árboles están en `public/js/atmosphere.js` (cantidad, tamaño, color y opacidad). Solo aparecen en las zonas de árboles; el campo y las estaciones quedan despejados.
 

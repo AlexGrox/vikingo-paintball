@@ -343,17 +343,17 @@ function tick() {
   if (left <= 0) endGame(false);
 }
 
-/** Llamado por la escena cada vez que una bola le pega al soldado. Devuelve true si el juego lo usó. */
+/** Llamado por la escena con cada baja del soldado (una por pasada: los disparos que le siguen
+ *  pegando mientras se va no cuentan). Devuelve true si el juego lo usó. */
 export function registerHit() {
   if (!game) return false;
   game.hits++;
   trackEvent('voucher_impacto', { aciertos: game.hits });
   tick();
+  floatMessage(`¡Baja! ${game.hits}/${game.need}`);
   if (game.hits >= game.need) {
-    floatMessage('¡Ganaste!');
+    setTimeout(() => floatMessage('¡Ganaste!'), 800); // primero se ve la última baja
     endGame(true);
-  } else {
-    floatMessage(`¡Le pegaste! ${game.hits}/${game.need}`);
   }
   return true;
 }
@@ -376,7 +376,7 @@ function endGame(won) {
   } else {
     const { left } = status();
     trackEvent('voucher_perdido', { aciertos: g.hits, oportunidades_restantes: left });
-    const hitsText = `Le pegaste ${g.hits} ${g.hits === 1 ? 'vez' : 'veces'} de ${g.need}. Esta vez no hubo voucher…`;
+    const hitsText = `Lograste ${g.hits} ${g.hits === 1 ? 'baja' : 'bajas'} de ${g.need}. Esta vez no hubo voucher…`;
     modal({
       title: '¡Se terminó el tiempo!',
       body: el('div.voucher-intro', {},

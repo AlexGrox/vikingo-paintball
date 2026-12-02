@@ -64,6 +64,11 @@ export function legalFooter() {
   return el('div.legal-foot', {},
     el('nav.legal-links', { 'aria-label': 'Información legal' }, ...legalLinks()),
     who ? el('p.legal-who', {}, who) : null,
+    // crédito que pide la licencia del modelo 3D del soldado de la portada (public/js/soldier.js)
+    el('p.legal-who', {}, 'Soldado 3D: ',
+      el('a', { href: 'https://poly.pizza/m/XT8jgwSesV', target: '_blank', rel: 'noopener' }, '«Soldier» de KolosStudios'),
+      ' (', el('a', { href: 'https://creativecommons.org/licenses/by/3.0/deed.es', target: '_blank', rel: 'noopener' }, 'CC BY 3.0'),
+      '), con uniforme y animación modificados'),
     dataFiscalNode(site));
 }
 

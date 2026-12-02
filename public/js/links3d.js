@@ -119,7 +119,7 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
       if (key !== current) { current = key; buildBadges(list); }
     },
     /** Coloca pin y placas según el encuadre */
-    layout(camera, homeY) {
+    layout(camera, homeY, homePitch = 0) {
       const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
       wide = camera.aspect >= 1.1;
       if (wide) {
@@ -135,7 +135,7 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
       } else {
         // vertical: a los lados, por debajo del escudo y por encima de la marcadora
         const d = 6, halfH = d * tan, halfW = halfH * camera.aspect;
-        const y = homeY - halfH * 0.08;
+        const y = homeY + d * Math.tan(homePitch - Math.atan(0.08 * tan));
         pin.position.set(halfW * 0.66, y - 0.55, -d);
         ring.visible = false;
         if (badgeRoot.parent !== scene) scene.add(badgeRoot);
