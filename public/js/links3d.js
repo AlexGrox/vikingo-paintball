@@ -60,6 +60,10 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
   const circle = new THREE.CircleGeometry(R, 40);
   const rim = new THREE.CylinderGeometry(R + 0.012, R + 0.012, 0.025, 40, 1, true).rotateX(Math.PI / 2);
   const nail = new THREE.SphereGeometry(0.014, 8, 6);
+  // aro dorado que se agranda y se achica alrededor de cada placa: invita a dispararle
+  // (empieza pegado al borde metálico y crece como máximo un 10 %: así los aros vecinos, a 0,4 m, no se pisan)
+  const halo = new THREE.RingGeometry(R + 0.015, R + 0.041, 48);
+  const HALO_PULSE = 0.1, HALO_SPEED = 4.4;
 
   function badgeTex(kind) {
     if (!texCache[kind]) {
@@ -72,14 +76,16 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
   }
 
   function buildBadges(list) {
-    for (const b of badges) { removeSolid(b.face); b.group.removeFromParent(); }
+    for (const b of badges) { removeSolid(b.face); b.group.removeFromParent(); b.halo.material.dispose(); }
     badges = list.map((kind, i) => {
       const group = new THREE.Group();
       const face = new THREE.Mesh(circle, new THREE.MeshStandardMaterial({ map: badgeTex(kind), roughness: 0.45, metalness: 0.2 }));
       face.position.z = 0.013;
       face.userData = { link: kind, dynamic: true };
       const ringM = new THREE.Mesh(rim, metal);
-      group.add(face, ringM);
+      const haloM = new THREE.Mesh(halo, new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }));
+      haloM.position.z = 0.018; // por delante de la placa; no es un blanco (no está en `solids`)
+      group.add(face, ringM, haloM);
       for (const y of [R * 0.72, -R * 0.72]) {
         const n = new THREE.Mesh(nail, nailMat);
         n.position.set(0, y, 0.022);
@@ -91,7 +97,7 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
       group.userData.phase = i * 1.7;
       badgeRoot.add(group);
       addSolid(face);
-      return { kind, group, face, wobble: 0, wobbleV: 0 };
+      return { kind, group, face, halo: haloM, phase: i * Math.PI, wobble: 0, wobbleV: 0 }; // aros vecinos en contrafase
     });
     backing.scale.x = list.length * 0.4 + 0.12;
   }
@@ -149,6 +155,9 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
         b.wobbleV += (-b.wobble * 60 - b.wobbleV * 5) * dt;
         b.wobble += b.wobbleV * dt;
         b.group.rotation.x = b.wobble;
+        const k = 0.5 + 0.5 * Math.sin(t * HALO_SPEED + b.phase); // 0 → 1 → 0
+        b.halo.scale.setScalar(1 + HALO_PULSE * k);
+        b.halo.material.opacity = 0.6 + 0.4 * k;
       }
     },
     /** Reacción al impacto */
