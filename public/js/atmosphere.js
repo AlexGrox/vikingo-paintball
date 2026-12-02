@@ -52,10 +52,10 @@ export function createAtmosphere({ scene, toSun, isClear, rand, groundHeight = (
   const mistMat = new THREE.ShaderMaterial({
     uniforms: {
       ...uniforms,
-      // a contraluz la bruma se ve luminosa: crema dorado, más brillante hacia el sol
-      uColor: { value: new THREE.Color(0xd2c79a) },
-      uSunColor: { value: new THREE.Color(0xffe7b5) },
-      uOpacity: { value: 1.45 },
+      // día claro: bruma blanca azulada, apenas cálida hacia el sol
+      uColor: { value: new THREE.Color(0xdbe7ea) },
+      uSunColor: { value: new THREE.Color(0xfff6df) },
+      uOpacity: { value: 0.85 },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -131,8 +131,8 @@ export function createAtmosphere({ scene, toSun, isClear, rand, groundHeight = (
     uniforms: {
       ...uniforms,
       uAxis: { value: down },
-      uColor: { value: new THREE.Color(0xffd48a) },
-      uOpacity: { value: 1.7 },
+      uColor: { value: new THREE.Color(0xfff2cf) },
+      uOpacity: { value: 0.7 },
     },
     vertexShader: /* glsl */ `
       uniform vec3 uAxis;
