@@ -622,51 +622,56 @@ function buildMarker({ hopper = true } = {}) {
   return { root, muzzle };
 }
 
-/** Loader (tolva) ahumado translúcido con bolas de pintura, montado sobre el receptor */
+/** Tolva (loader) negra opaca en forma de huevo inclinado hacia delante, con tapa blanca arriba y atrás,
+ *  montada sobre el receptor mediante un cuello corto (como la de la foto de referencia) */
 function buildHopper() {
   const poly = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.62, metalness: 0.15 });
   const metal = new THREE.MeshStandardMaterial({ color: 0x232427, roughness: 0.36, metalness: 0.65 });
   const h = new THREE.Group();
   h.position.set(0, 0, 0.09);
-  const add = (geo, mat, x, y, z) => {
+  const add = (geo, mat, x, y, z, parent = h) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
-    h.add(m);
+    parent.add(m);
     return m;
   };
-  // cuello de alimentación + abrazadera
-  add(new THREE.CylinderGeometry(0.0155, 0.0155, 0.07, 16), metal, 0, 0.1, 0);
-  add(new THREE.CylinderGeometry(0.021, 0.021, 0.018, 16), poly, 0, 0.12, 0);
-  add(new THREE.BoxGeometry(0.012, 0.012, 0.018), metal, 0.024, 0.12, 0);
-  // carcasa: elipsoide translúcido ahumado
-  const shell = add(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshStandardMaterial({
-    color: 0x2a2d33, roughness: 0.12, metalness: 0.2, transparent: true, opacity: 0.5, depthWrite: false,
-  }), 0, 0.19, -0.01);
-  shell.scale.set(0.068, 0.062, 0.105);
-  shell.renderOrder = 3;
-  // costura central, base y tapa
-  add(new THREE.TorusGeometry(1, 0.03, 6, 40).rotateX(Math.PI / 2), poly, 0, 0.19, -0.01).scale.set(0.069, 0.069, 0.106);
-  add(new THREE.SphereGeometry(1, 24, 10, 0, Math.PI * 2, Math.PI * 0.62, Math.PI * 0.38), poly, 0, 0.19, -0.01).scale.set(0.069, 0.063, 0.106);
-  add(new THREE.CylinderGeometry(1, 1, 1, 28), poly, 0, 0.252, 0.01).scale.set(0.04, 0.006, 0.055);
-  add(new THREE.BoxGeometry(0.03, 0.008, 0.012), metal, 0, 0.252, -0.05); // bisagra
-  // bolas de pintura dentro
-  const colors = [0xffd60a, 0xff8a00, 0xff3b1f, 0xffd60a, 0x27e36b];
-  const balls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.0088, 10, 8), new THREE.MeshStandardMaterial({ roughness: 0.25 }), 64);
-  const m4 = new THREE.Matrix4(), c = new THREE.Color();
-  let n = 0;
-  for (let y = 0; y < 4 && n < 64; y++) {
-    for (let k = 0; k < 40 && n < 64; k++) {
-      const px = (Math.random() * 2 - 1) * 0.05, pz = (Math.random() * 2 - 1) * 0.085;
-      const py = 0.145 + y * 0.016 + Math.random() * 0.006;
-      if ((px / 0.06) ** 2 + ((py - 0.19) / 0.055) ** 2 + ((pz + 0.01) / 0.096) ** 2 > 1) continue; // dentro del elipsoide
-      m4.makeTranslation(px, py, pz);
-      balls.setMatrixAt(n, m4);
-      balls.setColorAt(n, c.set(colors[n % colors.length]));
-      n++;
+  // cuello de alimentación + abrazadera, que salen de la base de la tolva
+  add(new THREE.CylinderGeometry(0.0155, 0.0155, 0.09, 16), metal, 0, 0.11, 0);
+  add(new THREE.CylinderGeometry(0.022, 0.022, 0.016, 16), poly, 0, 0.13, 0);
+  add(new THREE.BoxGeometry(0.012, 0.012, 0.018), metal, 0.026, 0.13, 0);
+
+  // cuerpo: elipsoide alargado que se afina hacia el frente, inclinado con la parte de atrás más alta
+  const A = 0.062, B = 0.064, C = 0.1, TAPER = 0.24, TILT = 0.28;
+  const geo = new THREE.SphereGeometry(1, 48, 32);
+  {
+    const p = geo.attributes.position, n = geo.attributes.normal;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i);
+      n.setXYZ(i, v.x / A, v.y / B, v.z / C); // normal del elipsoide (sin costuras de sombreado)
+      const k = 1 - TAPER * ((v.z + 1) / 2);
+      p.setXYZ(i, v.x * k * A, v.y * k * B, v.z * C);
     }
+    for (let i = 0; i < n.count; i++) v.fromBufferAttribute(n, i).normalize(), n.setXYZ(i, v.x, v.y, v.z);
   }
-  balls.count = n;
-  h.add(balls);
+  const tilt = new THREE.Group();
+  tilt.position.set(0, 0.2, -0.005);
+  tilt.rotation.x = TILT; // + = el frente baja
+  h.add(tilt);
+  add(geo, new THREE.MeshStandardMaterial({ color: 0x121315, roughness: 0.42, metalness: 0.12 }), 0, 0, 0, tilt);
+
+  // tapa blanca: aro claro con la boca oscura, apoyada en la parte alta de atrás (perpendicular a la superficie)
+  const u = new THREE.Vector3(0, 0.78, -0.5).normalize();
+  const k = 1 - TAPER * ((u.z + 1) / 2);
+  const at = new THREE.Vector3(u.x * k * A, u.y * k * B, u.z * C);
+  const nor = new THREE.Vector3(u.x / A, u.y / B, u.z / C).normalize();
+  const lid = new THREE.Group();
+  lid.position.copy(at).addScaledVector(nor, -0.004);
+  lid.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nor);
+  tilt.add(lid);
+  add(new THREE.CylinderGeometry(0.04, 0.043, 0.012, 36), new THREE.MeshStandardMaterial({ color: 0xe6e3da, roughness: 0.5, metalness: 0.02 }), 0, 0, 0, lid);
+  add(new THREE.CylinderGeometry(0.031, 0.031, 0.014, 32), new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.5 }), 0, 0.0015, 0, lid);
+
   h.traverse((o) => o.isMesh && (o.castShadow = true));
   return h;
 }
@@ -2096,7 +2101,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const a = clamp((aspect - 0.8) / 0.5, 0, 1);
     const mix = (vertical, wide) => vertical + (wide - vertical) * a;
     const yAt = (ndc) => camY + ndc * H; // altura del mundo para una altura de pantalla (-1 abajo … 1 arriba)
-    const beamY = yAt(mix(0.3, 0.34)); // tronco del que cuelgan los carteles (en PC lo bastante alto para no quedar tras la marcadora)
+    const beamY = yAt(mix(0.3, 0.38)); // tronco del que cuelgan los carteles (en PC lo bastante alto para no quedar tras la marcadora)
     const topY = yAt(mix(0.8, 0.88)); // travesaño de arriba, del que cuelga el logo (en celular queda bajo el botón de los 100 disparos)
 
     /* ----- torre: dos postes (más altos que la pantalla) ----- */
