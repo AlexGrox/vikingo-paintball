@@ -1850,10 +1850,24 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
      ========================================================================== */
   const gate = new THREE.Group();
   scene.add(gate);
+  /* Torre del campo (ícono de Vikingo): dos postes altos con un tronco que la atraviesa de lado a lado,
+     del que cuelgan los carteles; arriba, entre los postes, cuelga el logo; una escalera apoyada al frente.
+     Las medidas se calculan en layout() según el encuadre de la pantalla. */
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1, 12).rotateZ(Math.PI / 2), logMat);
-  const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 1, 12), logMat);
+  const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.5, 1, 14), logMat); // radio = escala X/Z
   const postR = postL.clone();
-  for (const o of [beam, postL, postR]) { o.castShadow = true; gate.add(solid(o)); }
+  const hLogGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 10).rotateZ(Math.PI / 2); // tronco horizontal: largo = escala X, grosor = Y/Z
+  const vLogGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 8); // palo vertical: largo = escala Y, grosor = X/Z
+  const crossTop = new THREE.Mesh(hLogGeo, logMat); // travesaño de arriba, del que cuelga el logo
+  const crossMid = new THREE.Mesh(hLogGeo, logMat); // travesaño bajo el tronco
+  const ladder = new THREE.Group(); // escalera apoyada en la torre (origen en el pie, +Y hacia arriba)
+  const rails = [new THREE.Mesh(vLogGeo, logMat), new THREE.Mesh(vLogGeo, logMat)];
+  const LADDER_RUNGS = 6;
+  const rungs = Array.from({ length: LADDER_RUNGS }, () => new THREE.Mesh(hLogGeo, logMat));
+  ladder.add(...rails, ...rungs);
+  gate.add(ladder);
+  for (const o of [beam, postL, postR, crossTop, crossMid]) gate.add(o);
+  for (const o of [beam, postL, postR, crossTop, crossMid, ...rails, ...rungs]) { o.castShadow = true; solid(o); }
 
   const gatePosts = [{ x: 0, z: -DEPTH, r: 0.3 }, { x: 0, z: -DEPTH, r: 0.3 }];
   colliders.push(...gatePosts);
@@ -2003,36 +2017,63 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     layoutInfo = { W, H };
     const camY = HOME_POS.y;
     const n = boards.length || 1;
-    const halfSpan = Math.min(W * 0.94, 9);
-    const slot = (2 * halfSpan) / n;
-    const bw = clamp(slot * 0.86, 0.8, 2.6);
-    const bh = bw / BOARD_RATIO;
-    const yBeam = camY + H * 0.86;
-    const boardBottom = yBeam - bw * (0.18 + 1 / BOARD_RATIO);
+    // 0 = pantalla vertical (celular) … 1 = apaisada ancha: el diseño se adapta entre ambos extremos
+    const a = clamp((aspect - 0.8) / 0.5, 0, 1);
+    const mix = (vertical, wide) => vertical + (wide - vertical) * a;
+    const yAt = (ndc) => camY + ndc * H; // altura del mundo para una altura de pantalla (-1 abajo … 1 arriba)
+    const beamY = yAt(mix(0.3, 0.34)); // tronco del que cuelgan los carteles (en PC lo bastante alto para no quedar tras la marcadora)
+    const topY = yAt(mix(0.8, 0.88)); // travesaño de arriba, del que cuelga el logo (en celular queda bajo el botón de los 100 disparos)
 
+    /* ----- torre: dos postes (más altos que la pantalla) ----- */
+    const tw = W * mix(0.12, 0.165); // medio ancho de la torre (hasta el borde exterior de los postes)
+    const pw = tw * 0.45; // grosor de cada poste
+    const postX = tw - pw / 2; // eje de cada poste
+    const gap = 2 * (tw - pw); // hueco entre postes
+    const postH = yAt(1.35);
+    for (const [p, sx] of [[postL, -1], [postR, 1]]) {
+      p.scale.set(pw, postH, pw);
+      p.position.set(sx * postX, postH / 2, -DEPTH);
+      Object.assign(gatePosts[sx < 0 ? 0 : 1], { x: p.position.x, z: p.position.z, r: pw / 2 + 0.1 });
+    }
+    // el tronco atraviesa la torre de lado a lado y termina cerca de los bordes de la pantalla
+    const beamLen = 2 * Math.min(W * 0.97, 11);
+    beam.scale.set(beamLen, 1, 1);
+    beam.position.set(0, beamY + 0.1, -DEPTH);
+    // travesaños entre los postes (por delante de ellos)
+    const cbT = Math.min(0.2, pw * 0.45);
+    crossTop.scale.set(2 * postX, cbT, cbT);
+    crossTop.position.set(0, topY, -DEPTH + 0.34);
+    const midY = beamY - 0.32;
+    crossMid.scale.set(2 * postX, cbT * 0.8, cbT * 0.8);
+    crossMid.position.set(0, midY, -DEPTH + 0.3);
+    // escalera apoyada: el pie en el suelo, al frente; la punta descansa en el travesaño de abajo
+    const ladW = Math.max(0.4, gap * 0.8);
+    const topZ = -DEPTH + 0.42, baseZ = -DEPTH + 1.35;
+    const ladLen = Math.hypot(midY, baseZ - topZ);
+    ladder.position.set(0, 0, baseZ);
+    ladder.rotation.x = -Math.atan2(baseZ - topZ, midY);
+    rails.forEach((r, i) => { r.scale.set(0.07, ladLen, 0.07); r.position.set((i ? 1 : -1) * ladW / 2, ladLen / 2, 0); });
+    rungs.forEach((r, i) => { r.scale.set(ladW, 0.05, 0.05); r.position.set(0, (ladLen * (i + 1)) / (LADDER_RUNGS + 1), 0); });
+
+    /* ----- carteles: la mitad a cada lado de la torre, colgados del tronco ----- */
+    const nL = Math.floor(n / 2), nR = n - nL;
+    const xin = tw + W * 0.035, xout = Math.min(W * 0.97, 11);
+    const slotL = nL ? (xout - xin) / nL : 0, slotR = (xout - xin) / nR;
+    const slot = Math.min(nL ? slotL : slotR, slotR);
+    const bw = clamp(slot * mix(0.88, 0.8), 0.5, 2.6);
     boards.forEach((b, i) => {
-      b.pivot.position.set(-halfSpan + slot * (i + 0.5), yBeam, -DEPTH);
+      const x = i < nL ? -xout + slotL * (i + 0.5) : xin + slotR * (i - nL + 0.5);
+      b.pivot.position.set(x, beamY, -DEPTH);
       b.rig.scale.setScalar(bw);
     });
 
-    const beamLen = 2 * Math.min(W * 1.02, 10);
-    beam.scale.set(beamLen, 1, 1);
-    beam.position.set(0, yBeam + 0.1, -DEPTH);
-    const postH = yBeam + 0.6;
-    for (const [p, sx] of [[postL, -1], [postR, 1]]) {
-      p.scale.set(1, postH, 1);
-      p.position.set((sx * beamLen) / 2 - sx * 0.1, postH / 2, -DEPTH - 0.05);
-      Object.assign(gatePosts[sx < 0 ? 0 : 1], { x: p.position.x, z: p.position.z });
-    }
-
-    // escudo colgado bajo los carteles
-    const Rs = Math.min(W * 0.45, H * 0.33, 2.1);
-    const shieldTop = boardBottom - H * 0.07;
-    const chainLen = Math.max(0.2, yBeam - shieldTop);
-    shield.pivot.position.set(0, yBeam, -DEPTH + 0.3);
+    /* ----- logo colgante, arriba en el centro de la torre ----- */
+    const chainLen = Math.max(0.25, 0.045 * H);
+    const Rs = Math.min(W * mix(0.36, 0.105), 2.1, (topY - beamY - chainLen - 0.1 * H) / 2);
+    shield.pivot.position.set(0, topY, -DEPTH + 0.36);
     shield.body.scale.setScalar(Rs);
     shield.body.position.set(0, -(chainLen + Rs), 0);
-    const ax = Math.min(Rs * 0.3, slot * 0.5 - bw * 0.43 - 0.05);
+    const ax = Rs * 0.3;
     const chainBottom = chainLen + Rs - Math.sqrt(Math.max(0, Rs * Rs - ax * ax));
     shield.chains.forEach((c, i) => {
       c.scale.set(1.4, chainBottom, 1.4);
