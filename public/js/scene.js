@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { toCreasedNormals, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { playShot, playSplat, playWood } from './audio.js';
 import { createAtmosphere } from './atmosphere.js';
@@ -35,10 +35,10 @@ const IS_MOBILE = (typeof matchMedia === 'function' && matchMedia('(pointer: coa
 export const QUALITY = IS_MOBILE
   ? { mobile: true, pixelRatio: 1.5, minPixelRatio: 1, antialias: true, shadowSize: 1024, softShadows: false,
       shadowEvery: 3, keepTree: (i) => i % 3 !== 2, keepTwig: (k) => k % 2 === 0, twigShadows: false,
-      mist: 26, rays: 20, mistDetail: false, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4 }
+      mist: 26, rays: 20, mistDetail: false, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4, grass: 4000 }
   : { mobile: false, pixelRatio: 2, minPixelRatio: 1, antialias: true, shadowSize: 2048, softShadows: true,
       shadowEvery: 2, keepTree: () => true, keepTwig: () => true, twigShadows: true,
-      mist: 80, rays: 42, mistDetail: true, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10 };
+      mist: 80, rays: 42, mistDetail: true, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10, grass: 10000 };
 // Fondo fotográfico del escenario (public/img/fondo-pinos.webp: pinar con cielo, foto de Pexels 22504409)
 const BACKDROP = {
   url: 'img/fondo-pinos.webp',
@@ -117,79 +117,88 @@ function woodCanvas(w, h, { planks = 4, hue = 28, light = 30, vertical = false }
   return c;
 }
 
-/* Tierra húmeda: marrón oscuro con zonas empapadas casi negras y grumos.
-   Devuelve también un mapa de rugosidad: las zonas mojadas brillan un poco con el sol. */
-function dirtTexture(maxAniso) {
+/* Césped del suelo: verde con zonas más claras, más oscuras y algo secas, y grano fino de pasto visto desde arriba.
+   (Sin mapa de rugosidad: el pasto es mate.) */
+function grassGroundTexture(maxAniso) {
   // generador propio: así la textura no altera la posición de neumáticos, bidones, etc.
   const local = mulberry32(5150);
   const R = (a, b) => a + (b - a) * local();
-  const rnd = local;
-  // la textura anterior consumía 99 224 números del generador compartido: se avanzan igual
+  // la textura de tierra anterior consumía 99 224 números del generador compartido: se avanzan igual
   // para que el resto del escenario mantenga exactamente su distribución
   for (let i = 0; i < 99224; i++) sharedRnd();
-  const [c, g] = makeCanvas(512, 512);
-  const [rc, rg] = makeCanvas(512, 512); // rugosidad (blanco = mate, gris = húmedo/brillante)
-  rg.fillStyle = '#e6e6e6';
-  rg.fillRect(0, 0, 512, 512);
-  g.fillStyle = '#4a3624';
-  g.fillRect(0, 0, 512, 512);
-  // manchas grandes: tierra algo más seca y zonas empapadas (dibujadas también en los bordes para repetir sin costura)
-  const blob = (ctx, x, y, r, inner) => {
-    for (const ox of [-512, 0, 512]) for (const oy of [-512, 0, 512]) {
-      const grd = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+  const N = 512;
+  const [c, g] = makeCanvas(N, N);
+  g.fillStyle = '#36672a';
+  g.fillRect(0, 0, N, N);
+  // manchas grandes (dibujadas también en los bordes para repetir sin costura)
+  const blob = (x, y, r, inner) => {
+    for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) {
+      const grd = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
       grd.addColorStop(0, inner);
       grd.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grd;
-      ctx.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+      g.fillStyle = grd;
+      g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
     }
   };
-  for (let i = 0; i < 30; i++) {
-    const x = R(0, 512), y = R(0, 512), r = R(30, 120);
-    if (rnd() < 0.55) {
-      blob(g, x, y, r, 'rgba(28,18,10,.45)'); // empapado
-      blob(rg, x, y, r, 'rgba(70,70,70,.55)');
-    } else {
-      blob(g, x, y, r, 'rgba(110,84,56,.25)'); // algo más seco
+  for (let i = 0; i < 34; i++) {
+    const x = R(0, N), y = R(0, N), r = R(28, 110), k = local();
+    if (k < 0.4) blob(x, y, r, 'rgba(108,168,52,.30)'); // pasto más claro
+    else if (k < 0.8) blob(x, y, r, 'rgba(22,66,24,.38)'); // más oscuro
+    else blob(x, y, r, 'rgba(160,150,70,.22)'); // algo seco
+  }
+  // briznas vistas desde arriba
+  for (let i = 0; i < 16000; i++) {
+    const x = R(0, N), y = R(0, N), a = -Math.PI / 2 + R(-0.9, 0.9), len = R(3, 8);
+    g.strokeStyle = `hsla(${R(78, 110)}, ${R(34, 56)}%, ${R(17, 44)}%, ${R(0.35, 0.8)})`;
+    g.lineWidth = R(0.7, 1.5);
+    for (const ox of [-N, 0, N]) {
+      if (x + ox < -10 || x + ox > N + 10) continue;
+      g.beginPath();
+      g.moveTo(x + ox, y);
+      g.lineTo(x + ox + Math.cos(a) * len, y + Math.sin(a) * len);
+      g.stroke();
     }
   }
-  // grano fino de la tierra
-  for (let i = 0; i < 16000; i++) {
-    g.fillStyle = `hsla(${R(20, 34)}, ${R(20, 38)}%, ${R(10, 34)}%, ${R(0.3, 0.75)})`;
-    const s = R(0.8, 3);
-    g.fillRect(R(0, 512), R(0, 512), s, s);
-  }
-  // pequeños charcos / huellas con agua
-  for (let i = 0; i < 9; i++) {
-    const x = R(20, 492), y = R(20, 492), rx = R(6, 18), ry = rx * R(0.4, 0.8), a = R(0, 3);
-    g.fillStyle = 'rgba(18,12,7,.75)';
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(110, 110);
+  t.anisotropy = maxAniso;
+  return { map: t };
+}
+
+/* Mechón de pasto con transparencia (varias hojas curvas, oscuras en la base y más claras en la punta):
+   se usa en dos planos cruzados repetidos miles de veces (ver el bloque «césped» de createScene). */
+function tuftTexture(maxAniso) {
+  const local = mulberry32(8812);
+  const R = (a, b) => a + (b - a) * local();
+  const W = 256, H = 256;
+  const [c, g] = makeCanvas(W, H);
+  const blades = 15;
+  for (let i = 0; i < blades; i++) {
+    const x0 = W * (0.1 + 0.8 * (i + R(-0.25, 0.25)) / (blades - 1));
+    const centered = 1 - Math.abs(x0 / W - 0.5) * 1.3; // las hojas del centro, más altas
+    const hgt = H * R(0.55, 0.98) * (0.65 + 0.35 * centered);
+    const lean = R(-0.32, 0.32) * hgt;
+    const wBase = R(7, 13);
+    const tipX = x0 + lean, tipY = H - hgt;
+    const grd = g.createLinearGradient(0, H, 0, tipY);
+    const hue = R(88, 108);
+    grd.addColorStop(0, `hsl(${hue}, 55%, 16%)`);
+    grd.addColorStop(0.5, `hsl(${hue}, 50%, 28%)`);
+    grd.addColorStop(1, `hsl(${hue - 12}, 54%, ${R(42, 54)}%)`);
+    g.fillStyle = grd;
     g.beginPath();
-    g.ellipse(x, y, rx, ry, a, 0, Math.PI * 2);
-    g.fill();
-    rg.fillStyle = '#3a3a3a';
-    rg.beginPath();
-    rg.ellipse(x, y, rx * 0.85, ry * 0.85, a, 0, Math.PI * 2);
-    rg.fill();
-  }
-  for (let i = 0; i < 140; i++) {
-    const x = R(0, 512), y = R(0, 512), r = R(1.5, 4.5);
-    g.fillStyle = `hsl(${R(20, 40)}, ${R(5, 18)}%, ${R(22, 40)}%)`;
-    g.beginPath();
-    g.ellipse(x, y, r, r * R(0.6, 1), R(0, 3), 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = 'rgba(0,0,0,.25)';
-    g.beginPath();
-    g.ellipse(x + 1, y + 1.5, r, r * 0.5, 0, 0, Math.PI);
+    g.moveTo(x0 - wBase / 2, H);
+    g.quadraticCurveTo(x0 - wBase * 0.3 + lean * 0.15, H - hgt * 0.6, tipX, tipY);
+    g.quadraticCurveTo(x0 + wBase * 0.3 + lean * 0.15, H - hgt * 0.6, x0 + wBase / 2, H);
+    g.closePath();
     g.fill();
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  const rough = new THREE.CanvasTexture(rc);
-  for (const tx of [t, rough]) {
-    tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
-    tx.repeat.set(70, 70);
-    tx.anisotropy = maxAniso;
-  }
-  return { map: t, roughnessMap: rough };
+  t.anisotropy = Math.min(maxAniso, 4);
+  return t;
 }
 
 function splatCanvas() {
@@ -1548,12 +1557,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
       const n = Math.sin(x * 0.11) * Math.cos(z * 0.13) * 0.5 + Math.sin(x * 0.031 + z * 0.047) * 0.5;
-      const d = Math.hypot(x / 1.3, z + 16);
-      const grass = clamp((d - 26) / 14, 0, 1);
-      // tierra del campo algo más cálida; fuera del campo, musgo como el de la foto de fondo
-      // tierra húmeda del campo (la textura ya es oscura: aquí solo variación suave)
-      c.setRGB(0.95 + n * 0.08, 0.9 + n * 0.07, 0.84 + n * 0.06);
-      c.lerp(new THREE.Color(0.42, 0.8, 0.3), grass * 0.92);
+      // césped: variación suave de tono y luz a gran escala (la textura aporta el detalle)
+      c.setRGB(0.92 + n * 0.1, 1 + n * 0.08, 0.88 + n * 0.08);
       colors.push(c.r, c.g, c.b);
       // ondulación suave fuera del campo
       pos.setY(i, terrainHeight(x, z));
@@ -1561,7 +1566,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     groundGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     groundGeo.computeVertexNormals();
   }
-  const groundMat = new THREE.MeshStandardMaterial({ ...dirtTexture(maxAniso), vertexColors: true, roughness: 1 });
+  const groundMat = new THREE.MeshStandardMaterial({ ...grassGroundTexture(maxAniso), vertexColors: true, roughness: 1 });
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.receiveShadow = true;
   scene.add(ground);
@@ -2000,6 +2005,76 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     gate.add(shield.pivot);
     solid(face);
     shield.face = face;
+  }
+
+  /* ==========================================================================
+     Césped que se mueve con el viento
+     Miles de mechones (dos planos cruzados con transparencia) sobre el suelo verde. El viento se calcula en la
+     GPU: la punta de cada mechón se inclina hacia donde sopla y oscila con ráfagas lentas que cruzan el campo
+     (la base queda quieta). No son blancos (no están en `solids`): los disparos siguen cayendo en el suelo.
+     ========================================================================== */
+  const grassUni = {
+    uTime: { value: 0 },
+    // con «reducir movimiento» activado en el sistema, el pasto queda quieto
+    uWind: { value: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1 },
+  };
+  {
+    const card = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0); // ancho = escala X, alto = escala Y; la base en el suelo
+    const tuftGeo = mergeGeometries([card, card.clone().rotateY(Math.PI / 2)]);
+    const grassMat = new THREE.MeshStandardMaterial({
+      map: tuftTexture(maxAniso), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: QUALITY.antialias, roughness: 1, metalness: 0,
+    });
+    grassMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = grassUni.uTime;
+      shader.uniforms.uWind = grassUni.uWind;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vec2 iw = vec2( instanceMatrix[3][0], instanceMatrix[3][2] );
+          float gust = 0.55 + 0.45 * sin( uTime * 0.55 + iw.x * 0.045 - iw.y * 0.035 ); // ráfagas lentas que cruzan el campo
+          float wob = sin( uTime * 2.1 + iw.x * 0.31 + iw.y * 0.23 ) * 0.6 + sin( uTime * 4.3 + iw.x * 0.83 - iw.y * 0.57 ) * 0.25;
+          float h = uv.y; // 0 en la base, 1 en la punta: solo se mueve la parte alta
+          float bend = ( gust * 0.75 + wob * gust * 0.5 ) * h * h * uWind * 0.16; // metros de desplazamiento en la punta
+          // el viento sopla en una dirección fija del mundo (se pasa al espacio de cada mechón)
+          transformed += inverse( mat3( instanceMatrix ) ) * ( vec3( 0.85, -0.08 * h, 0.5 ) * bend );`);
+      // el pasto se ilumina como una superficie horizontal, sin importar hacia dónde mire cada plano
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <normal_fragment_begin>',
+        '#include <normal_fragment_begin>\n          normal = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );');
+    };
+
+    const rg = mulberry32(31337); // generador propio: no altera la distribución del resto del escenario
+    const Rg = (a, b) => a + (b - a) * rg();
+    const MAXN = QUALITY.grass;
+    const blades = new THREE.InstancedMesh(tuftGeo, grassMat, MAXN);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
+    const up = new THREE.Vector3(0, 1, 0);
+    let n = 0;
+    for (let tries = 0; n < MAXN && tries < MAXN * 8; tries++) {
+      const x = Rg(-42, 42), z = Rg(-64, 6);
+      const dist = Math.hypot(x, z);
+      if (dist < 2) continue; // nada pegado a la cámara
+      if (rg() > clamp(1.25 - dist / 60, 0.15, 1)) continue; // más denso cerca, más ralo lejos
+      if (inClearZone(x, z, 0.4)) continue; // estaciones
+      let blocked = false;
+      for (const o of colliders) {
+        const dx = x - o.x, dz = z - o.z, rr = o.r + 0.25;
+        if (dx * dx + dz * dz < rr * rr) { blocked = true; break; }
+      }
+      if (blocked) continue; // troncos, neumáticos, bidones, cajón…
+      const w = Rg(0.5, 0.85);
+      p.set(x, terrainHeight(x, z) - 0.02, z);
+      q.setFromAxisAngle(up, Rg(0, Math.PI * 2));
+      sc.set(w, Rg(0.3, 0.5), w);
+      blades.setMatrixAt(n, m.compose(p, q, sc));
+      const v = Rg(0.7, 1.05);
+      blades.setColorAt(n, col.setRGB(v * 0.97, v, v * 0.85));
+      n++;
+    }
+    blades.count = n;
+    blades.receiveShadow = true;
+    blades.frustumCulled = false; // una sola llamada de dibujo y casi todo el campo está a la vista
+    scene.add(blades);
   }
 
   let layoutInfo = { W: 1, H: 1 };
@@ -2675,6 +2750,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     gunPivot.visible = gunAway < 0.97;
     stations.animate(t);
     links.update(t, dt);
+    grassUni.uTime.value = t; // viento
     if (linkKind) placeLinkTip();
     atmosphere.update(t);
     runner.update(dt);
