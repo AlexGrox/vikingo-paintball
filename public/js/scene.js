@@ -39,12 +39,13 @@ export const QUALITY = IS_MOBILE
   : { mobile: false, pixelRatio: 2, minPixelRatio: 1, antialias: true, shadowSize: 2048, softShadows: true,
       shadowEvery: 2, keepTree: () => true, keepTwig: () => true, twigShadows: true,
       mist: 80, rays: 42, mistDetail: true, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10, grass: 10000 };
-// Fondo fotográfico del escenario (public/img/fondo-pinos.webp: pinar con cielo, foto de Pexels 22504409)
+// Fondo fotográfico del escenario (public/img/fondo-pinos.webp: pinar con cielo, foto de Pexels 22504409 con el cielo
+// prolongado hacia arriba —espejo suavizado y más azul— para que, al mirar hacia arriba al caminar, no se vea el borde de la foto)
 const BACKDROP = {
   url: 'img/fondo-pinos.webp',
   radius: 115, // distancia del panorama
   arc: 150, // grados que abarca, centrado al frente
-  eye: 0.92, // altura relativa del horizonte en la foto (0 = arriba): el pie de los pinos queda a ras del suelo
+  eye: 0.777, // altura relativa del horizonte en la foto (0 = arriba): las copas de los pinos quedan unos 15° sobre el horizonte y arriba se ve el cielo; el resto del bosque lo tapan el suelo y las lomas
   sunAzimuth: 46, // el sol de la foto queda 46° a la derecha del frente (81 % del ancho)
 };
 const BOARD_RATIO = 2.56; // ancho/alto de los carteles
