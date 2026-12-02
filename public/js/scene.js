@@ -2198,7 +2198,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const topY = yAt(mix(0.95, 1.12)); // travesaño superior que cierra la torre por encima del tronco
 
     /* ----- torre: cuatro postes (dos adelante y dos detrás) + soportes en X en la base ----- */
-    const tw = W * mix(0.14, 0.165); // medio ancho de la torre (hasta el borde exterior de los postes)
+    // medio ancho de la torre (hasta el borde exterior de los postes). En el celular la pantalla es angosta pero alta:
+    // se ensancha para que la torre guarde la proporción robusta de la PC (si no, queda flaca y el escudo sobresale)
+    const tw = W * mix(0.27, 0.165);
     const pw = tw * 0.30; // grosor de cada poste (permite distinguir los traseros detrás de los delanteros)
     const postX = tw - pw / 2; // eje de cada poste
     const gap = 2 * (tw - pw); // hueco entre postes
@@ -2301,7 +2303,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const xin = tw + W * 0.035, xout = Math.min(W * 0.97, 11);
     const slotL = nL ? (xout - xin) / nL : 0, slotR = (xout - xin) / nR;
     const slot = Math.min(nL ? slotL : slotR, slotR);
-    const bw = clamp(slot * mix(0.88, 0.8), 0.5, 2.6);
+    const bw = clamp(slot * mix(0.96, 0.8), 0.5, 2.6); // en el celular los carteles casi se tocan: más grandes y legibles
     boards.forEach((b, i) => {
       const x = i < nL ? -xout + slotL * (i + 0.5) : xin + slotR * (i - nL + 0.5);
       b.pivot.position.set(x, beamY, -DEPTH);
