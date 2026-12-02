@@ -642,32 +642,71 @@ function buildHopper() {
 
   // cuerpo: elipsoide alargado que se afina hacia el frente, inclinado con la parte de atrás más alta
   const A = 0.062, B = 0.064, C = 0.1, TAPER = 0.24, TILT = 0.28;
-  /** Deforma una esfera unitaria al elipsoide de la tolva (`grow` > 1 la infla un poco: para parches pegados a la superficie) */
-  const shape = (geo, grow = 1) => {
-    const p = geo.attributes.position, n = geo.attributes.normal, v = new THREE.Vector3();
+  const X_AXIS = new THREE.Vector3(1, 0, 0);
+  let bodyGeo, lidGeo;
+  {
+    const full = new THREE.SphereGeometry(1, 96, 64);
+    const p = full.attributes.position, n = full.attributes.normal, v = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i);
       n.setXYZ(i, v.x / A, v.y / B, v.z / C); // normal del elipsoide (sin costuras de sombreado)
-      const k = (1 - TAPER * ((v.z + 1) / 2)) * grow;
-      p.setXYZ(i, v.x * k * A, v.y * k * B, v.z * C * grow); // k ya incluye `grow`
+      const k = 1 - TAPER * ((v.z + 1) / 2);
+      p.setXYZ(i, v.x * k * A, v.y * k * B, v.z * C);
     }
     for (let i = 0; i < n.count; i++) v.fromBufferAttribute(n, i).normalize(), n.setXYZ(i, v.x, v.y, v.z);
-    return geo;
-  };
+
+    /* Tapa: corte plano arriba y atrás, a 45° (visto de costado es una recta inclinada). Cada triángulo se corta justo sobre
+       el plano: lo de abajo es el cuerpo negro y lo de arriba, proyectado sobre el plano, es la tapa gris plana (borde liso). */
+    const cutN = new THREE.Vector3(0, 1, -1).normalize().applyAxisAngle(X_AXIS, -TILT); // normal del corte, en el espacio de la tolva inclinada
+    let reach = -Infinity;
+    for (let i = 0; i < p.count; i++) reach = Math.max(reach, v.fromBufferAttribute(p, i).dot(cutN));
+    const cut = reach * 0.85; // cuánto se recorta: a mayor valor, tapa más chica
+    const src = full.toNonIndexed();
+    const sp = src.attributes.position.array, sn = src.attributes.normal.array;
+    const bodyP = [], bodyN = [], lidP = [];
+    const vert = (i) => ({ p: new THREE.Vector3(sp[i * 3], sp[i * 3 + 1], sp[i * 3 + 2]), n: new THREE.Vector3(sn[i * 3], sn[i * 3 + 1], sn[i * 3 + 2]) });
+    const side = (q) => q.p.dot(cutN) - cut;
+    const clip = (poly, above) => { // recorta un polígono contra el plano y se queda con un lado
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        const da = side(a), db = side(b);
+        const ina = above ? da >= 0 : da <= 0, inb = above ? db >= 0 : db <= 0;
+        if (ina) out.push(a);
+        if (ina !== inb) {
+          const t = da / (da - db);
+          out.push({ p: a.p.clone().lerp(b.p, t), n: a.n.clone().lerp(b.n, t).normalize() });
+        }
+      }
+      return out;
+    };
+    for (let t = 0; t < src.attributes.position.count; t += 3) {
+      const tri = [vert(t), vert(t + 1), vert(t + 2)];
+      const below = clip(tri, false);
+      for (let k = 1; k < below.length - 1; k++) {
+        for (const q of [below[0], below[k], below[k + 1]]) bodyP.push(q.p.x, q.p.y, q.p.z), bodyN.push(q.n.x, q.n.y, q.n.z);
+      }
+      const above = clip(tri, true);
+      for (let k = 1; k < above.length - 1; k++) {
+        for (const q of [above[0], above[k], above[k + 1]]) {
+          const d = side(q);
+          lidP.push(q.p.x - cutN.x * d, q.p.y - cutN.y * d, q.p.z - cutN.z * d); // proyectado sobre el plano
+        }
+      }
+    }
+    bodyGeo = new THREE.BufferGeometry();
+    bodyGeo.setAttribute('position', new THREE.Float32BufferAttribute(bodyP, 3));
+    bodyGeo.setAttribute('normal', new THREE.Float32BufferAttribute(bodyN, 3));
+    lidGeo = new THREE.BufferGeometry();
+    lidGeo.setAttribute('position', new THREE.Float32BufferAttribute(lidP, 3));
+    lidGeo.setAttribute('normal', new THREE.Float32BufferAttribute(Array.from({ length: lidP.length / 3 }, () => [cutN.x, cutN.y, cutN.z]).flat(), 3));
+  }
   const tilt = new THREE.Group();
   tilt.position.set(0, 0.2, -0.005);
   tilt.rotation.x = TILT; // + = el frente baja
   h.add(tilt);
-  add(shape(new THREE.SphereGeometry(1, 48, 32)), new THREE.MeshStandardMaterial({ color: 0x121315, roughness: 0.42, metalness: 0.12 }), 0, 0, 0, tilt);
-
-  // tapa gris: un parche con la curva de la tolva (a ras de la superficie, no un aro levantado).
-  // Queda en la cara que mira el jugador, hacia arriba y un poco a la derecha (la dirección está en el espacio de la marcadora
-  // —el jugador mira hacia +Z— y se pasa al de la tolva inclinada)
-  const dir = new THREE.Vector3(-0.1, 0.29, -0.95).normalize().applyAxisAngle(new THREE.Vector3(1, 0, 0), -TILT);
-  const toDir = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-  const lidGeo = new THREE.SphereGeometry(1, 40, 14, 0, Math.PI * 2, 0, 0.56).applyQuaternion(toDir);
-  const lidMat = new THREE.MeshStandardMaterial({ color: 0x575a60, roughness: 0.55, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  add(shape(lidGeo, 1.012), lidMat, 0, 0, 0, tilt);
+  add(bodyGeo, new THREE.MeshStandardMaterial({ color: 0x121315, roughness: 0.42, metalness: 0.12 }), 0, 0, 0, tilt);
+  add(lidGeo, new THREE.MeshStandardMaterial({ color: 0x575a60, roughness: 0.55, metalness: 0.05 }), 0, 0, 0, tilt);
 
   h.traverse((o) => o.isMesh && (o.castShadow = true));
   return h;
