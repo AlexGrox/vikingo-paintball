@@ -2016,7 +2016,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const ladder = new THREE.Group(); // escalera apoyada en la torre (origen en el pie, +Y hacia arriba)
   const rails = [new THREE.Mesh(vLogGeo, railMat), new THREE.Mesh(vLogGeo, railMat)];
   // escalones: cuatro, cada uno hecho con la mitad de un tronco (lado curvo hacia el frente, cara plana contra los largueros)
-  const HALF_LOG_R = 0.065;
+  const HALF_LOG_R = 0.08; // = el radio del travesaño de arriba en pantallas anchas (ver `lk` en layout)
   const halfLogGeo = (() => {
     const half = new THREE.CylinderGeometry(HALF_LOG_R, HALF_LOG_R, 1, 16, 1, false, -Math.PI / 2, Math.PI).rotateZ(Math.PI / 2); // abulta hacia +Z (el frente)
     const flat = new THREE.PlaneGeometry(1, 2 * HALF_LOG_R).rotateY(Math.PI); // la cara plana (mira a -Z, hacia los largueros)
@@ -2290,11 +2290,13 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const ladLen = Math.hypot(midY, baseZ - topZ);
     ladder.position.set(0, 0, baseZ);
     ladder.rotation.x = -Math.atan2(baseZ - topZ, midY);
-    // largueros pegados a la cara plana de los escalones (por detrás); los escalones sobresalen un poco a cada lado
-    rails.forEach((r, i) => { r.scale.set(0.08, ladLen, 0.08); r.position.set((i ? 1 : -1) * ladW / 2, ladLen / 2, -0.04); });
-    rungs.forEach((r, i) => { r.scale.set(ladW + 0.16, 1, 1); r.position.set(0, (ladLen * (i + 1)) / (LADDER_RUNGS + 1), 0); });
-    tile(railMat, ladLen, 0.08);
-    tile(rungMat, ladW + 0.16, 2 * HALF_LOG_R);
+    // escalones tan gruesos como el travesaño de arriba (`lk` = 1 cuando coinciden); largueros pegados a su cara plana (por detrás);
+    // los escalones sobresalen un poco a cada lado
+    const lk = (cbT * 0.8) / (2 * HALF_LOG_R);
+    rails.forEach((r, i) => { r.scale.set(0.1 * lk, ladLen, 0.1 * lk); r.position.set((i ? 1 : -1) * ladW / 2, ladLen / 2, -0.05 * lk); });
+    rungs.forEach((r, i) => { r.scale.set(ladW + 0.2 * lk, lk, lk); r.position.set(0, (ladLen * (i + 1)) / (LADDER_RUNGS + 1), 0); });
+    tile(railMat, ladLen, 0.1 * lk);
+    tile(rungMat, ladW + 0.2 * lk, 2 * HALF_LOG_R * lk);
 
     /* ----- carteles: la mitad a cada lado de la torre, colgados del tronco ----- */
     const nL = Math.floor(n / 2), nR = n - nL;
