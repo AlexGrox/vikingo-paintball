@@ -10,9 +10,9 @@
    ========================================================================== */
 import * as THREE from 'three';
 import { playWhoosh } from './audio.js';
-import { loadSoldier } from './soldier.js';
+import { loadSoldier, SOLDIER_HEIGHT } from './soldier.js';
 
-const SIZE = 1.1; // agrandado respecto de 1,85 m: se ve y se le pega como a la silueta de antes
+const SIZE = 1.3; // agrandado respecto del tamaño real (1,90 m) para que se vea bien a lo lejos
 const SPEED = [3.8, 4.8]; // m/s (trote táctico)
 const PAUSE = [2, 5]; // segundos entre una pasada y la siguiente
 // eliminado: frena, levanta la mano, da media vuelta y se va caminando por donde vino
@@ -40,6 +40,24 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
   holder.name = 'corredor';
   holder.visible = false;
   scene.add(holder);
+
+  // flecha verde sobre la cabeza para ubicarlo apenas aparece (se va cuando queda eliminado)
+  const arrow = new THREE.Group();
+  {
+    const mat = new THREE.MeshBasicMaterial({ color: 0x22e05a, fog: false, toneMapped: false });
+    const edge = new THREE.MeshBasicMaterial({ color: 0x0b5a22, fog: false, toneMapped: false, side: THREE.BackSide });
+    const head = new THREE.ConeGeometry(0.34, 0.5, 4).rotateX(Math.PI); // punta abajo (queda en y = 0)
+    const shaft = new THREE.BoxGeometry(0.2, 0.42, 0.2);
+    for (const [g, y] of [[head, 0.25], [shaft, 0.7]]) {
+      const m = new THREE.Mesh(g, mat);
+      const o = new THREE.Mesh(g, edge); // borde oscuro: se distingue sobre el cielo y el pasto
+      m.position.y = o.position.y = y;
+      o.scale.setScalar(1.14);
+      arrow.add(m, o);
+    }
+  }
+  arrow.visible = false;
+  scene.add(arrow);
   loadSoldier({ shadows }).then((s) => {
     soldier = s;
     holder.add(s.root);
@@ -206,7 +224,7 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
       // margen de puntería: vale si la mira pasa a pocos píxeles del cuerpo (eje de los pies a la cabeza)
       const k = holder.scale.y;
       axisA.copy(holder.position).addScaledVector(UPV, 0.25 * k);
-      axisB.copy(holder.position).addScaledVector(UPV, 1.75 * k);
+      axisB.copy(holder.position).addScaledVector(UPV, 1.8 * k);
       const d2 = raycaster.ray.distanceSqToSegment(axisA, axisB, onRay, onAxis);
       const dist = raycaster.ray.origin.distanceTo(onRay);
       const pxPerM = window.innerHeight / (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
@@ -274,6 +292,7 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
       if (done) {
         run = null;
         holder.visible = false;
+        arrow.visible = false;
         wait = R(PAUSE[0], PAUSE[1]);
         return;
       }
@@ -282,6 +301,16 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
       // la perspectiva ya lo agranda al acercarse; se refuerza un poco para que se note más
       const dist = camera.position.distanceTo(holder.position);
       holder.scale.setScalar(SIZE * THREE.MathUtils.clamp(1 + (48 - dist) * 0.007, 0.88, 1.22));
+      // flecha: sube y baja sobre la cabeza y gira
+      arrow.visible = !run.hit;
+      if (arrow.visible) {
+        const t = performance.now() / 1000;
+        // alto de la flecha ≈ 4 % del alto de la pantalla, esté cerca o lejos (en PC y en el celular)
+        arrow.scale.setScalar(Math.max(1, (0.08 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / 0.95));
+        arrow.position.copy(holder.position);
+        arrow.position.y += SOLDIER_HEIGHT * holder.scale.y + 0.25 * arrow.scale.y + Math.abs(Math.sin(t * 4)) * 0.3 * arrow.scale.y;
+        arrow.rotation.y = t * 2;
+      }
       soldier.update(dt, pace);
 
       // los que avanzan hacia la cámara disparan ráfagas (solo en la portada y si se le ve)
