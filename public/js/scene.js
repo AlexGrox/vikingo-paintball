@@ -2290,13 +2290,14 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const ladLen = Math.hypot(midY, baseZ - topZ);
     ladder.position.set(0, 0, baseZ);
     ladder.rotation.x = -Math.atan2(baseZ - topZ, midY);
-    // escalones tan gruesos como el travesaño de arriba (`lk` = 1 cuando coinciden); largueros pegados a su cara plana (por detrás);
-    // los escalones sobresalen un poco a cada lado
-    const lk = (cbT * 0.8) / (2 * HALF_LOG_R);
-    rails.forEach((r, i) => { r.scale.set(0.1 * lk, ladLen, 0.1 * lk); r.position.set((i ? 1 : -1) * ladW / 2, ladLen / 2, -0.05 * lk); });
-    rungs.forEach((r, i) => { r.scale.set(ladW + 0.2 * lk, lk, lk); r.position.set(0, (ladLen * (i + 1)) / (LADDER_RUNGS + 1), 0); });
-    tile(railMat, ladLen, 0.1 * lk);
-    tile(rungMat, ladW + 0.2 * lk, 2 * HALF_LOG_R * lk);
+    // escalones un 30 % más gruesos que el travesaño de arriba (`lk` = 1 si coincidieran); los largueros, del mismo grosor que los escalones
+    // y pegados a su cara plana (por detrás); los escalones sobresalen un poco a cada lado
+    const lk = 1.3 * (cbT * 0.8) / (2 * HALF_LOG_R);
+    const ladD = 2 * HALF_LOG_R * lk; // grosor de escalones y largueros
+    rails.forEach((r, i) => { r.scale.set(ladD, ladLen, ladD); r.position.set((i ? 1 : -1) * ladW / 2, ladLen / 2, -ladD / 2); });
+    rungs.forEach((r, i) => { r.scale.set(ladW + ladD + 0.1 * lk, lk, lk); r.position.set(0, (ladLen * (i + 1)) / (LADDER_RUNGS + 1), 0); });
+    tile(railMat, ladLen, ladD);
+    tile(rungMat, ladW + ladD + 0.1 * lk, ladD);
 
     /* ----- carteles: la mitad a cada lado de la torre, colgados del tronco ----- */
     const nL = Math.floor(n / 2), nR = n - nL;
