@@ -642,35 +642,35 @@ function buildHopper() {
 
   // cuerpo: elipsoide alargado que se afina hacia el frente, inclinado con la parte de atrás más alta
   const A = 0.062, B = 0.064, C = 0.1, TAPER = 0.24, TILT = 0.28;
-  const geo = new THREE.SphereGeometry(1, 48, 32);
-  {
-    const p = geo.attributes.position, n = geo.attributes.normal;
-    const v = new THREE.Vector3();
+  /** Deforma una esfera unitaria al elipsoide de la tolva (`grow` > 1 la infla un poco: para parches pegados a la superficie) */
+  const shape = (geo, grow = 1) => {
+    const p = geo.attributes.position, n = geo.attributes.normal, v = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i);
       n.setXYZ(i, v.x / A, v.y / B, v.z / C); // normal del elipsoide (sin costuras de sombreado)
-      const k = 1 - TAPER * ((v.z + 1) / 2);
-      p.setXYZ(i, v.x * k * A, v.y * k * B, v.z * C);
+      const k = (1 - TAPER * ((v.z + 1) / 2)) * grow;
+      p.setXYZ(i, v.x * k * A, v.y * k * B, v.z * C * grow); // k ya incluye `grow`
     }
     for (let i = 0; i < n.count; i++) v.fromBufferAttribute(n, i).normalize(), n.setXYZ(i, v.x, v.y, v.z);
-  }
+    return geo;
+  };
   const tilt = new THREE.Group();
   tilt.position.set(0, 0.2, -0.005);
   tilt.rotation.x = TILT; // + = el frente baja
   h.add(tilt);
-  add(geo, new THREE.MeshStandardMaterial({ color: 0x121315, roughness: 0.42, metalness: 0.12 }), 0, 0, 0, tilt);
+  add(shape(new THREE.SphereGeometry(1, 48, 32)), new THREE.MeshStandardMaterial({ color: 0x121315, roughness: 0.42, metalness: 0.12 }), 0, 0, 0, tilt);
 
-  // tapa blanca: aro claro con la boca oscura, apoyada en la parte alta de atrás (perpendicular a la superficie)
-  const u = new THREE.Vector3(0, 0.78, -0.5).normalize();
-  const k = 1 - TAPER * ((u.z + 1) / 2);
-  const at = new THREE.Vector3(u.x * k * A, u.y * k * B, u.z * C);
-  const nor = new THREE.Vector3(u.x / A, u.y / B, u.z / C).normalize();
-  const lid = new THREE.Group();
-  lid.position.copy(at).addScaledVector(nor, -0.004);
-  lid.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nor);
-  tilt.add(lid);
-  add(new THREE.CylinderGeometry(0.04, 0.043, 0.012, 36), new THREE.MeshStandardMaterial({ color: 0xe6e3da, roughness: 0.5, metalness: 0.02 }), 0, 0, 0, lid);
-  add(new THREE.CylinderGeometry(0.031, 0.031, 0.014, 32), new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.5 }), 0, 0.0015, 0, lid);
+  // tapa blanca: un parche con la curva de la tolva (a ras de la superficie, no un aro levantado), con la boca oscura en el centro
+  const dir = new THREE.Vector3(0, 0.88, -0.4).normalize(); // arriba y algo atrás
+  const toDir = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  const patch = (from, to, grow, mat) => { // franja esférica entre dos ángulos (en radianes) alrededor de `dir`
+    const g = new THREE.SphereGeometry(1, 40, 12, 0, Math.PI * 2, from, to - from).applyQuaternion(toDir);
+    return add(shape(g, grow), mat, 0, 0, 0, tilt);
+  };
+  const lidMat = new THREE.MeshStandardMaterial({ color: 0xe6e3da, roughness: 0.5, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const mouthMat = new THREE.MeshStandardMaterial({ color: 0x1a1b1f, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  patch(0.38, 0.74, 1.02, lidMat); // aro blanco, apenas más alto que el cuerpo
+  patch(0, 0.38, 1.008, mouthMat); // boca oscura, a ras: queda hundida respecto del aro
 
   h.traverse((o) => o.isMesh && (o.castShadow = true));
   return h;
