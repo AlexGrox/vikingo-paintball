@@ -141,13 +141,13 @@ export function renderGForm(b, ctx, { bindEditable, formDialog, btn }) {
   return card;
 }
 
-/** Bloque por defecto, enlazado al formulario de reservas de Vikingo Paintball */
+/** Bloque por defecto, enlazado al formulario de reservas de Vikingo Paintball (cuenta alejandro@vikingo-paintball.com) */
 export const GFORM_DEFAULT = {
   type: 'gform',
   title: 'Reserva tu turno',
   intro: 'Completa el formulario y te contactamos para confirmar tu reserva.',
-  url: 'https://docs.google.com/forms/d/e/1FAIpQLSfJdLBKzbN-lY-N5vv1k4hg_T4oryh_X7ppowVTlMBOZryaLg/viewform',
-  action: 'https://docs.google.com/forms/d/e/1FAIpQLSfJdLBKzbN-lY-N5vv1k4hg_T4oryh_X7ppowVTlMBOZryaLg/formResponse',
+  url: 'https://docs.google.com/forms/d/e/1FAIpQLSfgWqGo0_dztQUZAUCwsNHgzXIBOBL7AP3nebHvOZT_vm6ZtA/viewform',
+  action: 'https://docs.google.com/forms/d/e/1FAIpQLSfgWqGo0_dztQUZAUCwsNHgzXIBOBL7AP3nebHvOZT_vm6ZtA/formResponse',
   submitText: 'Enviar reserva',
   buttonText: 'Completar en Google Forms',
   successText: '¡Recibido, guerrero! Te contactaremos por teléfono o WhatsApp para confirmar tu turno.',
