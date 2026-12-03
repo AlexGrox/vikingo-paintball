@@ -1863,7 +1863,6 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     isClear: isClearArea,
     occluders: solids,
     spawnTries: QUALITY.spawnTries,
-    aimTolerancePx: QUALITY.mobile ? 0 : 6, // en PC, margen de puntería alrededor del soldado
     shadows: !QUALITY.mobile,
     // solo dispara a la cámara en la portada y con la cámara quieta
     canShoot: () => mode === 'home' && !tween,
@@ -2667,17 +2666,17 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     if (onShot) onShot();
 
     const hit = updateAim();
-    // ¿el jugador que corre está bajo la mira (y delante de lo demás)?
-    const rHit = runner.hitTest(raycaster);
-    const onRunner = rHit && (!hit || rHit.distance < hit.distance);
-    const end = onRunner ? rHit.point.clone() : hit ? hit.point.clone() : raycaster.ray.at(90, new THREE.Vector3());
+    // la bola va en línea recta hacia donde apunta la mira, sin seguir al soldado:
+    // le pega solo si en el momento en que pasa la bola el soldado está en esa línea (ver la animación de las bolas)
+    const end = hit ? hit.point.clone() : raycaster.ray.at(90, new THREE.Vector3());
+    const aimFrom = raycaster.ray.origin.clone();
     const start = muzzle.getWorldPosition(new THREE.Vector3());
     const color = new THREE.Color(PAINT_COLORS[Math.floor(Math.random() * PAINT_COLORS.length)]);
     const mesh = new THREE.Mesh(ballGeo, new THREE.MeshStandardMaterial({ color, roughness: 0.2, metalness: 0, emissive: color, emissiveIntensity: 0.25 }));
     mesh.position.copy(start);
     scene.add(mesh);
     const dist = start.distanceTo(end);
-    balls.push({ mesh, start, end, t: 0, dur: Math.max(0.06, dist / BALL_SPEED), arc: Math.min(0.35, dist * 0.018), hit: !!hit || onRunner, color, runner: onRunner ? rHit.offset : null });
+    balls.push({ mesh, start, end, t: 0, dur: Math.max(0.06, dist / BALL_SPEED), arc: Math.min(0.35, dist * 0.018), hit: !!hit, color, aimFrom, aimAt: aimFrom.clone() });
 
     // retroceso + soplo de aire
     gunRecoil.userData.kick = 1;
@@ -2689,22 +2688,22 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     playShot();
   }
 
+  /** Bola que le pega al soldado */
+  function hitRunner(ball, point) {
+    scene.remove(ball.mesh);
+    ball.mesh.material.dispose();
+    burst(point, camera.position.clone().sub(point).normalize(), ball.color);
+    playSplat(1);
+    // una sola baja por pasada: las bolas que llegan después (ya eliminado) no cuentan
+    if (!runner.markHit()) return;
+    if (onRunnerHit) onRunnerHit(); // el juego del voucher muestra su propio mensaje con el contador
+    else floatMessage('¡Baja!');
+  }
+
   function impact(ball) {
     scene.remove(ball.mesh);
     ball.mesh.material.dispose();
     if (!ball.hit) return;
-    if (ball.runner) {
-      // impacto en el jugador que corre
-      if (!runner.position()) return; // ya salió de escena
-      const toCam = camera.position.clone().sub(ball.end).normalize();
-      burst(ball.end, toCam, ball.color);
-      playSplat(1);
-      // una sola baja por pasada: las bolas que llegan después (ya eliminado) manchan pero no cuentan
-      if (!runner.markHit()) return;
-      if (onRunnerHit) onRunnerHit(); // el juego del voucher muestra su propio mensaje con el contador
-      else floatMessage('¡Baja!');
-      return;
-    }
     // volver a trazar al llegar (los carteles se mueven)
     const dir = tmpV.copy(ball.end).sub(ball.start).normalize();
     raycaster.set(ball.end.clone().addScaledVector(dir, -0.6), dir);
@@ -2952,17 +2951,21 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     // bolas
     for (let i = balls.length - 1; i >= 0; i--) {
       const b = balls[i];
-      b.t += dt / b.dur;
+      b.t = Math.min(1, b.t + dt / b.dur);
+      // ¿el soldado se cruzó en la línea de tiro? (tramo recorrido en este cuadro, sobre la línea de la mira)
+      tmpV.lerpVectors(b.aimFrom, b.end, b.t);
+      const rHit = runner.segmentHit(b.aimAt, tmpV);
+      if (rHit) {
+        balls.splice(i, 1);
+        hitRunner(b, rHit.point);
+        continue;
+      }
       if (b.t >= 1) {
         balls.splice(i, 1);
         impact(b);
         continue;
       }
-      if (b.runner) {
-        // la bola sigue al jugador al que se apuntó (corre mientras la bola vuela)
-        const rp = runner.position();
-        if (rp) b.end.copy(rp).add(b.runner);
-      }
+      b.aimAt.copy(tmpV);
       b.mesh.position.lerpVectors(b.start, b.end, b.t);
       b.mesh.position.y += Math.sin(Math.PI * b.t) * b.arc;
     }

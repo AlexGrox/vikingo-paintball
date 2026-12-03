@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { playWhoosh } from './audio.js';
 import { loadSoldier, SOLDIER_HEIGHT } from './soldier.js';
 
-const SIZE = 1.3; // agrandado respecto del tamaño real (1,90 m) para que se vea bien a lo lejos
+const SIZE = 1.55; // agrandado respecto del tamaño real (1,90 m) para que se vea bien a lo lejos
 const SPEED = [3.8, 4.8]; // m/s (trote táctico)
 const PAUSE = [2, 5]; // segundos entre una pasada y la siguiente
 // eliminado: frena, levanta la mano, da media vuelta y se va caminando por donde vino
@@ -31,7 +31,7 @@ const UPV = new THREE.Vector3(0, 1, 0);
  * @param {(x:number, y:number, color:string)=>void} [o.onScreenHit]  bola que revienta en pantalla (x, y en 0..1)
  * @param {boolean} [o.shadows]  si el soldado proyecta sombra
  */
-export function createRunner({ scene, camera, isClear, groundHeight, occluders, canShoot = () => false, onScreenHit, spawnTries = 10, aimTolerancePx = 0, shadows = false }) {
+export function createRunner({ scene, camera, isClear, groundHeight, occluders, canShoot = () => false, onScreenHit, spawnTries = 10, shadows = false }) {
   const R = (a, b) => a + (b - a) * Math.random();
 
   // el soldado aparece recién cuando termina de cargar el modelo
@@ -212,36 +212,38 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
     }
   }
 
-  /** ¿El rayo (ya preparado con setFromCamera) toca al soldado? */
-  const axisA = new THREE.Vector3(), axisB = new THREE.Vector3(), onRay = new THREE.Vector3(), onAxis = new THREE.Vector3();
+  /** ¿El rayo toca al soldado? Sin margen: solo cuenta si pasa por su cuerpo.
+      Con far se limita a un tramo (el recorrido de una bola en un cuadro). */
+  const axisA = new THREE.Vector3(), axisB = new THREE.Vector3();
   function hitTest(raycaster) {
     if (!run || run.hit || !holder.visible || !soldier) return null;
     // descarte rápido: si el rayo pasa lejos del cuerpo no hace falta revisar la malla
-    // (se llama en cada cuadro para pintar la mira de rojo)
+    // (se llama en cada cuadro para pintar la mira de rojo y por cada bola en vuelo)
     const k = holder.scale.y;
     axisA.copy(holder.position).addScaledVector(UPV, 0.25 * k);
     axisB.copy(holder.position).addScaledVector(UPV, 1.8 * k);
-    const near = raycaster.ray.distanceSqToSegment(axisA, axisB, onRay, onAxis);
-    const dist = raycaster.ray.origin.distanceTo(onRay);
-    const pxPerM = window.innerHeight / (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
-    const reach = 0.2 * k + aimTolerancePx / pxPerM;
-    if (near > (1.2 * k + reach) ** 2) return null; // 1,2 m: alcanza la punta del rifle
+    if (raycaster.ray.distanceSqToSegment(axisA, axisB) > (1.4 * k) ** 2) return null; // con margen para la punta del rifle
     holder.updateMatrixWorld(true);
     // la pose cambia en cada cuadro: se recalculan las envolventes que usa el raycast
     for (const m of soldier.meshes) { m.computeBoundingBox(); m.computeBoundingSphere(); }
-    let h = raycaster.intersectObjects(soldier.meshes, false)[0];
-    if (!h && aimTolerancePx && near <= reach * reach) {
-      // margen de puntería: vale si la mira pasa a pocos píxeles del cuerpo (eje de los pies a la cabeza)
-      h = { point: onAxis.clone(), distance: dist };
-    }
+    const h = raycaster.intersectObjects(soldier.meshes, false)[0];
     if (!h) return null;
-    return { point: h.point.clone(), distance: h.distance, offset: h.point.clone().sub(holder.position) };
+    return { point: h.point.clone(), distance: h.distance };
+  }
+
+  /** ¿Una bola que va de `from` a `to` (en línea recta) atraviesa al soldado en este cuadro? */
+  const segRay = new THREE.Raycaster(), segDir = new THREE.Vector3();
+  function segmentHit(from, to) {
+    const len = segDir.copy(to).sub(from).length();
+    if (len < 1e-6) return null;
+    segRay.set(from, segDir.divideScalar(len));
+    segRay.far = len;
+    return hitTest(segRay);
   }
 
   return {
     hitTest,
-    /** Posición actual del jugador (para que la bola lo siga en vuelo) */
-    position: () => (run && holder.visible ? holder.position : null),
+    segmentHit,
     /** Alcanzado: queda eliminado (ya no dispara, levanta la mano y se va caminando).
      *  Devuelve true solo la primera vez en cada pasada (una baja por pasada). */
     markHit() {
