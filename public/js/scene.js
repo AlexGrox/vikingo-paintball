@@ -43,7 +43,7 @@ export const QUALITY = IS_MOBILE
 const BACKDROP = {
   url: 'img/fondo-pinos.webp',
   radius: 115, // distancia del panorama
-  arc: 150, // grados que abarca, centrado al frente
+  arc: 150, // grados que abarca la foto, centrada al frente; a los costados se repite en espejo (al caminar se puede girar ±86°)
   eye: 0.777, // altura relativa del horizonte en la foto (0 = arriba): las copas de los pinos quedan unos 15° sobre el horizonte y arriba se ve el cielo; el resto del bosque lo tapan el suelo y las lomas
   sunAzimuth: -150, // el sol (día claro) queda detrás de la cámara, a la izquierda: ilumina de frente los carteles y la torre, como en la foto
 };
@@ -1655,15 +1655,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     g.scale(-1, 1);
     g.drawImage(img, 0, 0);
     g.restore();
-    // bordes fundidos con el cielo (laterales y parte superior)
+    // borde superior fundido con el cielo
     g.globalCompositeOperation = 'destination-in';
-    const gx = g.createLinearGradient(0, 0, c.width, 0);
-    gx.addColorStop(0, 'rgba(0,0,0,0)');
-    gx.addColorStop(0.09, 'rgba(0,0,0,1)');
-    gx.addColorStop(0.91, 'rgba(0,0,0,1)');
-    gx.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = gx;
-    g.fillRect(0, 0, c.width, c.height);
     const gy = g.createLinearGradient(0, 0, 0, c.height);
     gy.addColorStop(0, 'rgba(0,0,0,0)');
     gy.addColorStop(0.1, 'rgba(0,0,0,1)');
@@ -1673,9 +1666,15 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = maxAniso;
+    // la foto ocupa BACKDROP.arc grados al frente y se repite en espejo hacia los costados (sin cortes):
+    // el cilindro da la vuelta completa (la unión queda detrás del jugador, donde nunca mira)
     const arc = THREE.MathUtils.degToRad(BACKDROP.arc);
+    const turns = (Math.PI * 2) / arc;
+    tex.wrapS = THREE.MirroredRepeatWrapping;
+    tex.repeat.x = turns;
+    tex.offset.x = 0.5 - turns / 2; // el centro de la foto, al frente
     const height = (BACKDROP.radius * arc) / (img.width / img.height);
-    const geo = new THREE.CylinderGeometry(BACKDROP.radius, BACKDROP.radius, height, 96, 1, true, Math.PI - arc / 2, arc);
+    const geo = new THREE.CylinderGeometry(BACKDROP.radius, BACKDROP.radius, height, 192, 1, true, 0, Math.PI * 2);
     const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
       map: tex, side: THREE.BackSide, transparent: true, depthWrite: false, fog: false, toneMapped: false,
     }));
