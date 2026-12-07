@@ -672,10 +672,10 @@ table.data th {
 }
 table.data td { padding: 12px 14px; border-top: 1px solid rgba(255,255,255,.06); }
 table.data tbody tr:hover { background: rgba(232,177,58,.05); }
-table.data.podium tbody tr:nth-child(1) td:first-child { color: #ffd34d; font-weight: 700; }
-table.data.podium tbody tr:nth-child(2) td:first-child { color: #d8dde2; font-weight: 700; }
-table.data.podium tbody tr:nth-child(3) td:first-child { color: #d9925a; font-weight: 700; }
-table.data.podium tbody tr:nth-child(-n+3) td:first-child::before { content: '◆ '; }
+table.data.podium tbody tr:nth-child(1) td:first-child:not(.row-move), table.data.podium tbody tr:nth-child(1) td.row-move + td { color: #ffd34d; font-weight: 700; }
+table.data.podium tbody tr:nth-child(2) td:first-child:not(.row-move), table.data.podium tbody tr:nth-child(2) td.row-move + td { color: #d8dde2; font-weight: 700; }
+table.data.podium tbody tr:nth-child(3) td:first-child:not(.row-move), table.data.podium tbody tr:nth-child(3) td.row-move + td { color: #d9925a; font-weight: 700; }
+table.data.podium tbody tr:nth-child(-n+3) td:first-child:not(.row-move)::before, table.data.podium tbody tr:nth-child(-n+3) td.row-move + td::before { content: '◆ '; }
 table.data.podium tbody tr:nth-child(1) { background: linear-gradient(90deg, rgba(255,211,77,.12), transparent 60%); }
 
 /* ---------- Formulario ---------- */
@@ -777,6 +777,9 @@ table.data.editing-table td:focus, table.data.editing-table th:focus { outline: 
 .col-tools { display: inline-flex; gap: 0; margin-left: 4px; vertical-align: middle; }
 .col-tools .icon-btn { min-width: 22px; height: 22px; padding: 0 4px; font-size: 12px; }
 .row-del { width: 1%; white-space: nowrap; }
+.row-move { width: 1%; white-space: nowrap; padding-left: 4px !important; padding-right: 4px !important; }
+.row-move .icon-btn { min-width: 26px; height: 26px; padding: 0 4px; }
+table.data tr:first-child .row-move .icon-btn:first-child, table.data tr:last-child .row-move .icon-btn:last-child { visibility: hidden; }
 
 /* Quill dentro del tema oscuro */
 .rich-editor { border-radius: 8px; }

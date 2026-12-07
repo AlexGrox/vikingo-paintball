@@ -368,6 +368,7 @@ export const BLOCK_TYPES = {
       const table = el('table.data' + (podium ? '.podium' : '') + (ctx.editing ? '.editing-table' : ''));
       const thead = el('thead');
       const htr = el('tr');
+      if (ctx.editing) htr.append(el('th.row-move'));
       b.headers.forEach((h, ci) => {
         const label = el('span', {}, h);
         const th = el('th', { scope: 'col' }, label);
@@ -391,6 +392,13 @@ export const BLOCK_TYPES = {
       const tbody = el('tbody');
       b.rows.forEach((row, ri) => {
         const tr = el('tr');
+        if (ctx.editing) {
+          // flechas para subir o bajar al jugador: los puestos (primera columna) quedan en su lugar
+          tr.append(el('td.row-move', {},
+            iconBtn('up', 'Subir un puesto', () => moveRow(b, ri, -1) && (ctx.changed(), ctx.rerender())),
+            iconBtn('down', 'Bajar un puesto', () => moveRow(b, ri, 1) && (ctx.changed(), ctx.rerender()))
+          ));
+        }
         b.headers.forEach((_, ci) => {
           const td = el('td', {}, row[ci] ?? '');
           if (ctx.editing) bindEditable(td, row, ci, ctx.changed);
@@ -398,7 +406,6 @@ export const BLOCK_TYPES = {
         });
         if (ctx.editing) {
           tr.append(el('td.row-del', {},
-            iconBtn('up', 'Subir fila', () => move(b.rows, ri, -1) && (ctx.changed(), ctx.rerender())),
             iconBtn('trash', 'Eliminar fila', () => { b.rows.splice(ri, 1); ctx.changed(); ctx.rerender(); }, 'danger')
           ));
         }
@@ -619,6 +626,13 @@ function sortBy(b, ci) {
   b._sort = dir === 1 ? ci : null;
   // renumerar la primera columna si es la de posición
   if (/^(#|pos|posición|puesto)$/i.test(b.headers[0]) && ci !== 0) b.rows.forEach((r, i) => (r[0] = String(i + 1)));
+}
+/** Sube o baja una fila; si la primera columna es la de posición, los números quedan en su lugar */
+function moveRow(b, ri, d) {
+  const j = ri + d;
+  if (!move(b.rows, ri, d)) return false;
+  if (/^(#|pos|posición|puesto)$/i.test(String(b.headers[0]).trim())) [b.rows[ri][0], b.rows[j][0]] = [b.rows[j][0], b.rows[ri][0]];
+  return true;
 }
 function moveCol(b, ci, d) {
   const j = ci + d;
