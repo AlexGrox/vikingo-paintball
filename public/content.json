@@ -374,78 +374,6 @@
           "rows": [
             [
               "1",
-              "Laureano Narvaja",
-              "Los Nazis",
-              "4",
-              "3 hs",
-              "0",
-              ""
-            ],
-            [
-              "2",
-              "Josefina Lucero",
-              "Los Nazis",
-              "4",
-              "3 hs",
-              "",
-              ""
-            ],
-            [
-              "3",
-              "Santiago Gutierrez ",
-              "Los Nazis",
-              "4",
-              "3 hs",
-              "",
-              ""
-            ],
-            [
-              "4",
-              "Joaquín Gutierrez ",
-              "Los Nazis",
-              "4",
-              "3 hs",
-              "",
-              ""
-            ],
-            [
-              "5",
-              "Santino Santa Marina",
-              "Los Nazis",
-              "4",
-              "",
-              "",
-              ""
-            ],
-            [
-              "6",
-              "Francisco Vidal",
-              "Los Nazis",
-              "4",
-              "",
-              "",
-              ""
-            ],
-            [
-              "7",
-              "Diego Medina",
-              "Los Nazis",
-              "4",
-              "",
-              "",
-              ""
-            ],
-            [
-              "8",
-              "Alejandro Pracasi",
-              "Los Nazis",
-              "4",
-              "",
-              "",
-              ""
-            ],
-            [
-              "9",
               "Franco Escudero",
               "Arroyito",
               "4",
@@ -454,7 +382,7 @@
               ""
             ],
             [
-              "10",
+              "2",
               "Claudio Melano",
               "Arroyito",
               "4",
@@ -463,7 +391,7 @@
               ""
             ],
             [
-              "11",
+              "3",
               "Juan M. Obirco",
               "Arroyito",
               "4",
@@ -472,7 +400,7 @@
               ""
             ],
             [
-              "12",
+              "4",
               "Nilson Ferrato",
               "Arroyito",
               "4",
@@ -481,7 +409,7 @@
               ""
             ],
             [
-              "13",
+              "5",
               "Abraham Ortega",
               "Arroyito",
               "4",
@@ -490,7 +418,7 @@
               ""
             ],
             [
-              "14",
+              "6",
               "Lucas Bianciotti",
               "Arroyito",
               "4",
@@ -499,7 +427,7 @@
               ""
             ],
             [
-              "15",
+              "7",
               "Erik Gutiérrez",
               "Arroyito",
               "4",
@@ -508,7 +436,7 @@
               ""
             ],
             [
-              "16",
+              "8",
               "Hernán Sueldo",
               "Arroyito",
               "4",
@@ -517,7 +445,7 @@
               ""
             ],
             [
-              "17",
+              "9",
               "Tamara Becerra",
               "Arroyito",
               "4",
@@ -526,11 +454,83 @@
               ""
             ],
             [
-              "18",
+              "10",
               "Nicolás Ayala",
               "Arroyito",
               "4",
               "3 hs",
+              "",
+              ""
+            ],
+            [
+              "11",
+              "Laureano Narvaja",
+              "Los Nazis",
+              "4",
+              "3 hs",
+              "0",
+              ""
+            ],
+            [
+              "12",
+              "Josefina Lucero",
+              "Los Nazis",
+              "4",
+              "3 hs",
+              "",
+              ""
+            ],
+            [
+              "13",
+              "Santiago Gutierrez ",
+              "Los Nazis",
+              "4",
+              "3 hs",
+              "",
+              ""
+            ],
+            [
+              "14",
+              "Joaquín Gutierrez ",
+              "Los Nazis",
+              "4",
+              "3 hs",
+              "",
+              ""
+            ],
+            [
+              "15",
+              "Santino Santa Marina",
+              "Los Nazis",
+              "4",
+              "",
+              "",
+              ""
+            ],
+            [
+              "16",
+              "Francisco Vidal",
+              "Los Nazis",
+              "4",
+              "",
+              "",
+              ""
+            ],
+            [
+              "17",
+              "Diego Medina",
+              "Los Nazis",
+              "4",
+              "",
+              "",
+              ""
+            ],
+            [
+              "18",
+              "Alejandro Pracasi",
+              "Los Nazis",
+              "4",
+              "",
               "",
               ""
             ]
@@ -595,5 +595,5 @@
       ]
     }
   },
-  "updatedAt": "2026-12-07T14:11:00.264Z"
+  "updatedAt": "2026-12-07T14:48:12.087Z"
 }
