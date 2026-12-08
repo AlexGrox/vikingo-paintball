@@ -58,7 +58,7 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
   }
   arrow.visible = false;
   scene.add(arrow);
-  loadSoldier({ shadows }).then((s) => {
+  loadSoldier({ shadows, team: 'rojo', hopper: true }).then((s) => {
     soldier = s;
     holder.add(s.root);
   }).catch((err) => console.warn('No se pudo cargar el soldado 3D', err));
@@ -271,6 +271,7 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
         done = run.s >= run.len;
       } else {
         const t = (run.outT += dt);
+        soldier.palmAt?.(camera.position); // la mano levantada muestra la palma al jugador
         if (t < OUT.stop) {
           // frena de golpe en un par de pasos
           pace = run.speed * (1 - t / OUT.stop);
