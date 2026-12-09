@@ -64,11 +64,13 @@ export function legalFooter() {
   return el('div.legal-foot', {},
     el('nav.legal-links', { 'aria-label': 'Información legal' }, ...legalLinks()),
     who ? el('p.legal-who', {}, who) : null,
-    // crédito que pide la licencia del modelo 3D del soldado de la portada (public/js/soldier.js)
-    el('p.legal-who', {}, 'Soldado 3D: ',
-      el('a', { href: 'https://poly.pizza/m/XT8jgwSesV', target: '_blank', rel: 'noopener' }, '«Soldier» de KolosStudios'),
-      ' (', el('a', { href: 'https://creativecommons.org/licenses/by/3.0/deed.es', target: '_blank', rel: 'noopener' }, 'CC BY 3.0'),
-      '), con uniforme y animación modificados'),
+    // créditos que piden las licencias de los modelos 3D del jugador de la portada (public/js/soldier.js)
+    el('p.legal-who', {}, 'Jugador 3D: ',
+      el('a', { href: 'https://sketchfab.com/models/7c3df60ec3cd4477a3dd365e0cf2acc2', target: '_blank', rel: 'noopener' }, '«Character (Type Tactical Man 1)» de LokitoBlu'),
+      ', ', el('a', { href: 'https://sketchfab.com/models/31da25b50fb44f27bf6e56513688a4f3', target: '_blank', rel: 'noopener' }, '«Paintball Mask» de Lud985'),
+      ' y ', el('a', { href: 'https://sketchfab.com/models/de142447b4d047bbb0311c2974520f1e', target: '_blank', rel: 'noopener' }, '«Low Poly Colt M4A1» de puresaltt'),
+      ' (', el('a', { href: 'https://creativecommons.org/licenses/by/4.0/deed.es', target: '_blank', rel: 'noopener' }, 'CC BY 4.0'),
+      '), con uniforme, equipo y animación modificados'),
     dataFiscalNode(site));
 }
 

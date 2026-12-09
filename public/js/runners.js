@@ -1,12 +1,13 @@
 /* ==========================================================================
    Soldado 3D que cruza corriendo entre los árboles.
-   - Un único soldado a la vez (un solo modelo liviano: public/js/soldier.js).
+   - Un único jugador a la vez (modelo animado: public/js/soldier.js).
    - Cada pasada se genera delante de la cámara actual, a 18-70 m, solo por zonas de árboles.
    - Los troncos que quedan delante lo tapan; la niebla del escenario lo difumina con la distancia.
    - Corre a izquierda o derecha, mirando hacia donde va.
    - Algunos avanzan en diagonal hacia la cámara: crecen al acercarse y disparan bolas
      que revientan en la pantalla (solo en la portada).
-   - Si le pegan, queda eliminado: levanta la mano, se da vuelta y se va caminando.
+   - Si le pegan, queda eliminado: frena, levanta la marcadora, da media vuelta y se va caminando
+     con la marcadora en alto (los movimientos están en soldier.js).
    ========================================================================== */
 import * as THREE from 'three';
 import { playWhoosh } from './audio.js';
@@ -15,8 +16,9 @@ import { loadSoldier, SOLDIER_HEIGHT } from './soldier.js';
 const SIZE = 1.55; // agrandado respecto del tamaño real (1,90 m) para que se vea bien a lo lejos
 const SPEED = [3.8, 4.8]; // m/s (trote táctico)
 const PAUSE = [2, 5]; // segundos entre una pasada y la siguiente
-// eliminado: frena, levanta la mano, da media vuelta y se va caminando por donde vino
-const OUT = { stop: 0.4, turnEnd: 1.3, walk: 1.7, max: 10 }; // segundos / m/s / segundos como máximo
+// eliminado: los tiempos de frenar y de la media vuelta los da soldier.js (soldier.OUT); se va caminando por donde
+// vino hasta dejar de verse, como mucho este tiempo (segundos)
+const OUT_MAX = 10;
 export const PAINT = ['#ff3b1f', '#ffd60a', '#27e36b', '#1e90ff', '#ff2d92', '#b45cff', '#ff8a00', '#00e5ff'];
 const UPV = new THREE.Vector3(0, 1, 0);
 
@@ -58,7 +60,7 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
   }
   arrow.visible = false;
   scene.add(arrow);
-  loadSoldier({ shadows, team: 'rojo', hopper: true }).then((s) => {
+  loadSoldier({ shadows }).then((s) => {
     soldier = s;
     holder.add(s.root);
   }).catch((err) => console.warn('No se pudo cargar el soldado 3D', err));
@@ -223,9 +225,7 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
     axisA.copy(holder.position).addScaledVector(UPV, 0.25 * k);
     axisB.copy(holder.position).addScaledVector(UPV, 1.8 * k);
     if (raycaster.ray.distanceSqToSegment(axisA, axisB) > (1.4 * k) ** 2) return null; // con margen para la punta del rifle
-    holder.updateMatrixWorld(true);
-    // la pose cambia en cada cuadro: se recalculan las envolventes que usa el raycast
-    for (const m of soldier.meshes) { m.computeBoundingBox(); m.computeBoundingSphere(); }
+    holder.updateMatrixWorld(true); // cápsulas atadas a los huesos y piezas del rifle: siguen la pose solas
     const h = raycaster.intersectObjects(soldier.meshes, false)[0];
     if (!h) return null;
     return { point: h.point.clone(), distance: h.distance };
@@ -244,17 +244,17 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
   return {
     hitTest,
     segmentHit,
-    /** Alcanzado: queda eliminado (ya no dispara, levanta la mano y se va caminando).
+    /** Alcanzado: queda eliminado (ya no dispara, levanta la marcadora, da media vuelta y se va caminando).
      *  Devuelve true solo la primera vez en cada pasada (una baja por pasada). */
     markHit() {
       if (!run || run.hit) return false;
       run.hit = true;
       run.outT = 0;
-      // gira hacia el lado de la cámara: a mitad del giro queda de frente
+      // gira hacia el lado de la cámara: a mitad del giro queda de frente (1 = hacia su izquierda)
       const toCam = camera.position.clone().sub(holder.position);
       const a = run.heading + Math.PI / 2;
       run.turn = Math.sin(a) * toCam.x + Math.cos(a) * toCam.z >= 0 ? 1 : -1;
-      soldier.setOut(true);
+      soldier.setOut(true, run.turn);
       return true;
     },
     update(dt) {
@@ -271,24 +271,22 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
         done = run.s >= run.len;
       } else {
         const t = (run.outT += dt);
-        soldier.palmAt?.(camera.position); // la mano levantada muestra la palma al jugador
-        if (t < OUT.stop) {
+        const O = soldier.OUT;
+        if (t < O.stop) {
           // frena de golpe en un par de pasos
-          pace = run.speed * (1 - t / OUT.stop);
+          pace = run.speed * (1 - t / O.stop);
           run.s += pace * dt;
-        } else if (t < OUT.turnEnd) {
-          // media vuelta con pasitos en el lugar
-          pace = 1.1;
-          const u = (t - OUT.stop) / (OUT.turnEnd - OUT.stop);
-          holder.rotation.y = run.heading + run.turn * Math.PI * u * u * (3 - 2 * u);
+        } else if (t < O.turned) {
+          // levanta la marcadora y da media vuelta en el lugar (el giro lo hace la animación)
+          pace = 0;
         } else {
-          // se va caminando por donde vino
-          pace = OUT.walk;
-          holder.rotation.y = run.heading + run.turn * Math.PI;
-          run.s -= OUT.walk * dt;
+          // ya mira para atrás: se va caminando por donde vino, al paso de la animación
+          pace = soldier.walkSpeed();
+          holder.rotation.y = run.heading + Math.PI;
+          run.s -= pace * dt;
           // termina al volver al inicio, al dejar de verse (tapado o fuera de cuadro) o por tiempo
           run.checkT = (run.checkT || 0) + dt;
-          if (run.s <= 0 || t > OUT.max) done = true;
+          if (run.s <= 0 || t > OUT_MAX) done = true;
           else if (run.checkT > 0.3) {
             run.checkT = 0;
             done = unseen(holder.position.x, holder.position.z);
