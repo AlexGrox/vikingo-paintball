@@ -66,7 +66,7 @@ const R = (a, b) => a + (b - a) * Math.random();
 const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
-/** Flecha que flota sobre la cabeza de los jugadores azules (los blancos) */
+/** Flecha que flota sobre la cabeza: azul sobre los del equipo azul, roja sobre tu compañero (equipo rojo) */
 function makeArrow(color, edgeColor) {
   const arrow = new THREE.Group();
   const mat = new THREE.MeshBasicMaterial({ color, fog: false, toneMapped: false });
@@ -164,8 +164,8 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         holder.scale.setScalar(SIZE);
         holder.visible = false;
         scene.add(holder);
-        // flecha roja solo sobre los azules (los blancos); el compañero se reconoce por el chaleco verde
-        const arrow = makeArrow(0xff3b2f, 0x5a0d08);
+        // flecha del color de su equipo: azul sobre los enemigos, roja sobre tu compañero
+        const arrow = team === 'blue' ? makeArrow(0x2f7bff, 0x0a2a66) : makeArrow(0xff3b2f, 0x5a0d08);
         scene.add(arrow);
         units.push({ team, s, holder, arrow, home: (team === 'blue' ? START.blue : START.red)[team === 'blue' ? i : i - START.blue.length] });
       });
@@ -490,8 +490,8 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     }
     u.holder.position.set(u.x, groundHeight(u.x, u.z) - 0.03, u.z);
     u.s.update(dt, pace);
-    // flecha sobre la cabeza de los azules en juego: ~3 % del alto de la pantalla, esté cerca o lejos
-    u.arrow.visible = u.alive && u.team === 'blue';
+    // flecha sobre la cabeza de cada uno en juego: ~3 % del alto de la pantalla, esté cerca o lejos
+    u.arrow.visible = u.alive;
     if (u.arrow.visible) {
       const dist = camera.position.distanceTo(u.holder.position);
       const k = Math.max(0.5, (0.06 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / 0.95);

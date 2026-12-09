@@ -361,7 +361,7 @@ body.in-section #voucher-btn, body.in-section #voucher-hud, body.in-section #tea
 /* ---------------- Juego «Jugar en equipo» (2 contra 2): mismo botón que el voucher, en verde ---------------- */
 #team-btn { background: linear-gradient(#5fd36a, #2f9a3c); border-color: #0f3d16; color: #08200c; animation-name: team-pulse; }
 @keyframes team-pulse { 50% { box-shadow: 0 6px 22px rgba(0, 0, 0, .45), 0 0 0 10px rgba(80, 210, 100, 0); } }
-#team-hud .th-mine { color: #8ff09a; }
+#team-hud .th-mine { color: #ff9a8a; }
 #team-hud .th-blue { color: #9cc4ff; }
 /* aviso mientras estás eliminado: hacia dónde queda tu bandera */
 #team-status {
@@ -374,7 +374,7 @@ body.in-section #voucher-btn, body.in-section #voucher-hud, body.in-section #tea
 #team-status[hidden] { display: none; }
 body.walking #team-status { top: calc(var(--admin-h) + max(6px, env(safe-area-inset-top)) + 44px); }
 body.in-section #team-status { display: none; }
-.voucher-intro .team-green { color: #7fe08a; }
+.voucher-intro .team-red { color: #ff8a78; }
 .voucher-intro .team-blue { color: #8fb8ff; }
 .voucher-intro p { margin: 0 0 .8em; font-size: 17px; line-height: 1.5; }
 .voucher-prize { font-size: 19px; line-height: 1.5; margin: 0 0 18px; color: #fff6df; }

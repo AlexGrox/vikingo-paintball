@@ -45,8 +45,8 @@ function introDialog() {
   modal({
     title: LABEL,
     body: el('div.voucher-intro', {},
-      el('p', {}, 'Vos y tu compañero (', el('strong.team-green', {}, 'chaleco verde y brazalete rojo'), ') contra los dos jugadores del ',
-        el('strong.team-blue', {}, 'equipo azul'), ', marcados con una flecha roja.'),
+      el('p', {}, 'Tu equipo es el ', el('strong.team-red', {}, 'rojo'), ': vos y tu compañero (chaleco verde, brazalete rojo y flecha roja). Juegan contra los dos jugadores del ',
+        el('strong.team-blue', {}, 'equipo azul'), ', marcados con una flecha azul.'),
       el('p', {}, 'Cada impacto es una baja para el equipo que tiró. El eliminado tiene que volver caminando a su bandera para recuperar la vida: la tuya es la roja, detrás de donde arrancás.'),
       el('p', {}, `La partida dura ${SECONDS / 60} minutos y gana el equipo con más bajas.`),
       el('p.help', {}, 'Movete para esquivar las bolas y cubrite detrás de los bidones, la torre y la caja. La cinta amarilla marca el límite del campo.')
@@ -95,7 +95,7 @@ function tick() {
   const s = Math.ceil(left / 1000);
   hud.replaceChildren(
     el('span.vh-time' + (s <= 10 && !game.over ? '.urgent' : ''), {}, `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`),
-    el('span.th-mine', { title: 'Bajas de tu equipo' }, `🟢 ${game.score.red}`),
+    el('span.th-mine', { title: 'Bajas de tu equipo' }, `🔴 ${game.score.red}`),
     el('span.th-blue', { title: 'Bajas del equipo azul' }, `🔵 ${game.score.blue}`)
   );
   // eliminado: hacia dónde y a cuántos metros está tu bandera

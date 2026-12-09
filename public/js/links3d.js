@@ -55,6 +55,7 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
   const perRowFor = (count) => (count > 3 ? Math.ceil(count / 2) : count);
   const perRow = () => perRowFor(badges.length);
 
+  let quiet = false; // en silencio: sin aros dorados (ver setQuiet)
   function buildBadges(list) {
     for (const b of badges) { removeSolid(b.face); b.group.removeFromParent(); b.halo.material.dispose(); }
     badges = list.map((kind, i) => {
@@ -65,6 +66,7 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
       const ringM = new THREE.Mesh(rim, metal);
       const haloM = new THREE.Mesh(halo, new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }));
       haloM.position.z = 0.018; // por delante de la placa; no es un blanco (no está en `solids`)
+      haloM.visible = !quiet;
       group.add(face, ringM, haloM);
       for (const y of [R * 0.72, -R * 0.72]) {
         const n = new THREE.Mesh(nail, nailMat);
@@ -88,6 +90,11 @@ export function createLinks3D({ scene, solids, crate, crateFrontZ, maxAniso = 8 
   }
 
   return {
+    /** En silencio (durante el juego en equipo): los aros dorados no invitan a dispararles */
+    setQuiet(on) {
+      quiet = !!on;
+      for (const b of badges) b.halo.visible = !quiet;
+    },
     /** Objeto 3D sobre el que se coloca el texto de ayuda de cada enlace */
     anchor(kind) {
       return badges.find((b) => b.kind === kind)?.face || null;

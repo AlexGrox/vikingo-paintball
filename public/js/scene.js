@@ -2566,12 +2566,14 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     else raycaster.ray.at(60, aimPoint);
     const ud = hit ? hit.object.userData : {};
     hovered = ud.section ? boards.find((b) => b.mesh === hit.object) : null;
-    // la mira se marca sobre carteles y sobre los enlaces (placas de redes sociales y de ubicación)
-    crosshair.classList.toggle('target', !!(ud.section || ud.link));
+    // la mira se marca sobre carteles y sobre los enlaces (placas de redes sociales y de ubicación);
+    // durante el juego en equipo las placas no se marcan ni muestran su texto
+    const link = team.active ? null : ud.link || null;
+    crosshair.classList.toggle('target', !!(ud.section || link));
     // y se pone roja sobre el soldado (si no hay nada delante de él)
     const rHit = runner.hitTest(raycaster) || squad.hitTest(raycaster);
     crosshair.classList.toggle('enemy', !!rHit && (!hit || rHit.distance < hit.distance));
-    setLinkTip(ud.link || null);
+    setLinkTip(link);
     pointerDirty = false;
     return hit;
   }
@@ -3049,10 +3051,13 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         runner.setEnabled(false);
         await squad.start();
         team.active = true;
+        links.setQuiet(true); // las placas de redes no invitan a dispararles
+        setLinkTip(null);
       },
       stop() {
         squad.stop();
         Object.assign(team, { active: false, playerOut: false, safe: 0 });
+        links.setQuiet(false);
         runner.setEnabled(true);
       },
       /** Hacia dónde está tu bandera (para el aviso mientras estás eliminado): metros y ángulo respecto
