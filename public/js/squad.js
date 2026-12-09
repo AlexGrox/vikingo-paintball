@@ -28,6 +28,8 @@ export const BASES = { red: { x: 0, z: 4 }, blue: { x: 0, z: -30.5 } };
 // dónde se para un jugador de la computadora para recuperar la vida (delante del mástil, del lado del campo)
 const BASE_SPOT = { red: { x: 0, z: 2.7 }, blue: { x: 0, z: -29.2 } };
 export const BASE_REACH = 2.2; // a esta distancia del mástil recuperás la vida
+/** ¿(x, z) está dentro del círculo (zona de baja) de la bandera de ese equipo? Ahí no se dispara ni cuentan las bajas */
+export const inBaseZone = (team, x, z, pad = 0) => Math.hypot(x - BASES[team].x, z - BASES[team].z) < BASE_REACH + pad;
 const DN = Math.hypot(1 / DIAMOND.hx, 1 / DIAMOND.hz);
 /** Distancia al borde del rombo (positiva adentro) */
 function diamondDist(x, z) {
@@ -54,7 +56,12 @@ const REACT = { blue: 0.8, red: 0.55 }; // segundos que tienen que ver al blanco
 // error de puntería (desvío típico en m) = AIM_ERR · (0,3 + 0,03 · distancia)
 const AIM_ERR = { blue: 1.0, red: 0.9 };
 const PLAYER_R = 0.34; // tamaño del jugador (la cámara) para los impactos
+const BODY_R = 0.4; // distancia mínima del centro de cada jugador de la computadora a un obstáculo (cuerpo y marcadora)
 const BACK_SAFE = 1.5; // al volver de la bandera, segundos sin que le puedan pegar
+// escondido detrás de un tacho: probabilidad de elegir uno como próximo punto, segundos agachado y
+// distancia hasta la que tira desde ahí (solo a quien se le acerca)
+const HIDE_CHANCE = 0.45, HIDE_TIME = [3, 6], HIDE_RANGE = 16;
+const HIDE_GAP = 0.95; // distancia del centro del tacho al jugador agachado (radio del tacho + cuerpo)
 // por dónde se mueve cada equipo (z mínima y máxima, además de quedar dentro del rombo)
 const ZONE = { blue: [-29.5, -6], red: [-21, 3] };
 const START = {
@@ -130,14 +137,15 @@ function buildCourse(groundHeight) {
  * @param {{x:number,z:number,r:number}[]} o.colliders  obstáculos redondos del campo
  * @param {THREE.Object3D[]} o.solids  lo que frena las bolas y tapa la vista
  * @param {(x:number, z:number)=>number} o.groundHeight
- * @param {boolean} [o.shadows]
+ * @param {boolean|'body'} [o.shadows]  sombra de los jugadores ('body': solo el cuerpo, más liviana)
  * @param {(hit:THREE.Intersection, dir:THREE.Vector3, color:THREE.Color)=>void} o.onSolidHit  bola que pega en el escenario
  * @param {(point:THREE.Vector3, normal:THREE.Vector3, color:THREE.Color)=>void} o.onBurst  bola que revienta en un jugador
  * @param {(x:number, y:number, color:string)=>void} o.onPlayerHit  te pegaron (x, y: lugar de la pantalla, 0..1)
  * @param {(team:'blue'|'red', by:'blue'|'red')=>void} o.onOut  eliminaron a un jugador de la computadora (by: equipo que tiró)
  * @param {(team:'blue'|'red')=>void} [o.onBack]  un jugador de la computadora recuperó la vida en su bandera
+ * @param {{x:number, z:number}[]} [o.covers]  tachos detrás de los que se agachan
  */
-export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack }) {
+export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack, covers = [] }) {
   const units = [];
   let loading = null;
   let active = false;
@@ -192,13 +200,35 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     }
     return true;
   }
-  /** Próximo punto mientras juega: dentro de su zona y del rombo, mejor cerca de algo que lo cubra */
+  /** Lugar para agacharse detrás de un tacho: del lado de su bandera (el tacho queda entre él y el otro equipo) */
+  function pickCover(u) {
+    const [z0, z1] = ZONE[u.team];
+    const foe = BASES[u.team === 'blue' ? 'red' : 'blue'];
+    const options = [];
+    for (const c of covers) {
+      if (c === u.lastCover) continue; // no vuelve enseguida al mismo
+      const dx = c.x - foe.x, dz = c.z - foe.z, dl = Math.hypot(dx, dz) || 1;
+      const x = c.x + (dx / dl) * HIDE_GAP, z = c.z + (dz / dl) * HIDE_GAP;
+      const d = Math.hypot(x - u.x, z - u.z);
+      if (d < 2 || d > 16 || z < z0 || z > z1 || !inDiamond(x, z, 0.6) || inBaseZone(u.team, x, z, 0.8)) continue;
+      if (units.some((o) => o !== u && o.alive && Math.hypot((o.goal || o).x - x, (o.goal || o).z - z) < 2.5)) continue; // ocupado
+      if (!pathClear(u.x, u.z, x, z)) continue;
+      options.push({ x, z, cover: c, face: Math.atan2(-dx, -dz) }); // face: de cara al tacho (hacia el otro equipo)
+    }
+    return options.length ? options[Math.floor(Math.random() * options.length)] : null;
+  }
+  /** Próximo punto mientras juega: a veces un tacho para agacharse; si no, un lugar dentro de su zona y del rombo,
+      mejor cerca de algo que lo cubra */
   function pickGoal(u) {
+    if (Math.random() < HIDE_CHANCE) {
+      const spot = pickCover(u);
+      if (spot) { u.goal = spot; return; }
+    }
     const [z0, z1] = ZONE[u.team];
     let best = null, bestScore = -Infinity;
     for (let k = 0; k < 16; k++) {
       const x = R(-DIAMOND.hx, DIAMOND.hx), z = R(z0, z1);
-      if (!inDiamond(x, z, 0.8) || blocked(x, z, 0.8)) continue;
+      if (!inDiamond(x, z, 0.8) || blocked(x, z, 0.8) || inBaseZone(u.team, x, z, 0.8)) continue; // no se queda en la zona de baja
       const d = Math.hypot(x - u.x, z - u.z);
       if (d < 3 || d > 14 || !pathClear(u.x, u.z, x, z)) continue;
       const cover = colliders.some((c) => Math.hypot(c.x - x, c.z - z) - c.r < 1.8) ? 2 : 0;
@@ -234,9 +264,11 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     const step = Math.min(d, dist);
     u.x += (dx / d) * step;
     u.z += (dz / d) * step;
-    for (let it = 0; it < 2; it++) {
+    // primero dentro de la cinta y después fuera de los obstáculos: lo último que se corrige es no atravesarlos
+    [u.x, u.z] = clampToDiamond(u.x, u.z, 0.3);
+    for (let it = 0; it < 3; it++) {
       for (const c of colliders) {
-        const ox = u.x - c.x, oz = u.z - c.z, rr = c.r + 0.3;
+        const ox = u.x - c.x, oz = u.z - c.z, rr = c.r + BODY_R;
         const d2 = ox * ox + oz * oz;
         if (d2 < rr * rr) {
           const dd = Math.sqrt(d2) || 1e-4;
@@ -245,11 +277,10 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         }
       }
     }
-    [u.x, u.z] = clampToDiamond(u.x, u.z, 0.3);
   }
 
   /* ---------------- puntería ---------------- */
-  const chest = (u, out) => out.set(u.x, groundHeight(u.x, u.z) + 1.3 * SIZE, u.z);
+  const chest = (u, out) => out.set(u.x, groundHeight(u.x, u.z) + (1.3 - 0.3 * u.s.crouched) * SIZE, u.z); // agachado, más bajo
   /** ¿Nada en el medio entre dos puntos? */
   function clearLine(a, b) {
     const d = v3.copy(b).sub(a);
@@ -262,13 +293,13 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   /** Blancos posibles para u: { point, unit? } (el jugador no tiene unit) */
   function targetsOf(u, playerOn) {
     const list = [];
-    for (const o of units) if (o.alive && o.team !== u.team) list.push({ unit: o, point: chest(o, new THREE.Vector3()) });
+    for (const o of units) if (o.alive && o.team !== u.team && !inBaseZone(o.team, o.x, o.z)) list.push({ unit: o, point: chest(o, new THREE.Vector3()) });
     if (u.team === 'blue' && playerOn) list.push({ unit: null, point: camera.position.clone().add(v1.set(0, -0.15, 0)) });
     return list;
   }
   function think(u, playerOn) {
     const from = chest(u, v2);
-    let best = null, bestD = RANGE;
+    let best = null, bestD = u.hideT > 0 ? HIDE_RANGE : RANGE; // agachado, solo a quien se le acerca
     for (const t of targetsOf(u, playerOn)) {
       const d = from.distanceTo(t.point);
       if (d > bestD) continue;
@@ -376,10 +407,11 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     hitRay.far = len;
     return rayHitUnit(u, hitRay);
   }
-  /** Queda eliminado (una vez por vida). from: de dónde vino el tiro (gira hacia ese lado) */
+  /** Queda eliminado (una vez por vida; en la zona de baja de su bandera no cuenta). from: de dónde vino el tiro (gira hacia ese lado) */
   function markHit(u, from) {
-    if (!u.alive) return false;
+    if (!u.alive || inBaseZone(u.team, u.x, u.z)) return false;
     u.alive = false;
+    u.hideT = u.standT = 0;
     u.outT = 0;
     u.target = null;
     u.goal = null;
@@ -409,16 +441,29 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     let pace = 0;
     if (u.alive) {
       u.safe = Math.max(0, u.safe - dt);
-      if (!u.goal) {
+      if (u.hideT > 0) {
+        // agachado detrás de un tacho: quieto, de cara al otro equipo; al terminar se levanta y sigue
+        u.heading += angDiff(u.hideFace, u.heading) * Math.min(1, dt * 6);
+        if ((u.hideT -= dt) <= 0) { u.s.crouch(false); u.standT = 0.45; }
+      } else if (u.standT > 0) {
+        u.standT -= dt; // terminando de levantarse
+      } else if (!u.goal) {
         pickGoal(u);
         // si no encuentra adónde ir (o no avanza), sale a un punto libre cercano
         u.idleT = u.goal ? 0 : (u.idleT || 0) + dt;
         if (u.idleT > 1.5) { u.goal = escape(u); u.idleT = 0; }
         u.goalT = 0;
       }
-      if (u.goal) {
+      if (u.goal && !(u.hideT > 0) && !(u.standT > 0)) {
         const dx = u.goal.x - u.x, dz = u.goal.z - u.z, d = Math.hypot(dx, dz);
-        if (d < 0.4 || (u.goalT += dt) > 10) {
+        if (d < 0.15 && u.goal.cover) {
+          // llegó al tacho: se agacha unos segundos
+          u.hideT = R(HIDE_TIME[0], HIDE_TIME[1]);
+          u.hideFace = u.goal.face;
+          u.lastCover = u.goal.cover;
+          u.goal = null;
+          u.s.crouch(true);
+        } else if ((d < 0.4 && !u.goal.cover) || (u.goalT += dt) > 10) {
           u.goal = null;
           u.speed = R(SPEED[0], SPEED[1]);
         } else {
@@ -427,8 +472,9 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
           u.heading += angDiff(Math.atan2(dx, dz), u.heading) * Math.min(1, dt * 7);
         }
       }
-      // mira y tira
-      if ((u.thinkT -= dt) <= 0) { u.thinkT = 0.25; think(u, playerOn); }
+      // mira y tira (en la zona de baja de su bandera no puede disparar)
+      if (inBaseZone(u.team, u.x, u.z)) { u.target = null; u.seen = 0; }
+      else if ((u.thinkT -= dt) <= 0) { u.thinkT = 0.25; think(u, playerOn); }
       u.cool -= dt;
       if (u.target && (u.target.unit ? u.target.unit.alive : playerOn) && u.seen >= REACT[u.team]) {
         const aim = u.target.unit ? chest(u.target.unit, u.target.point) : u.target.point.copy(camera.position).add(v1.set(0, -0.15, 0));
@@ -514,6 +560,8 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         u.heading = u.team === 'blue' ? 0 : Math.PI; // de cara al campo
         u.alive = true;
         u.safe = 0;
+        u.hideT = u.standT = 0;
+        u.lastCover = null;
         u.walking = false;
         u.goal = null;
         u.target = null;
@@ -552,7 +600,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       if (!active) return null;
       let best = null;
       for (const u of units) {
-        if (u.team !== 'blue') continue;
+        if (u.team !== 'blue' || inBaseZone(u.team, u.x, u.z)) continue; // en su zona de baja no se marca
         const h = rayHitUnit(u, raycaster);
         if (h && (!best || h.distance < best.distance)) best = { ...h, unit: u };
       }
@@ -573,6 +621,6 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     /** Para las pruebas automáticas: los jugadores de la computadora */
     testUnits: () => units,
     /** Para las pruebas automáticas: dónde está cada uno y cuántas bolas tiró */
-    debug: () => ({ time, shots: { ...shots }, units: units.map((u) => ({ team: u.team, x: +u.x.toFixed(1), z: +u.z.toFixed(1), alive: u.alive, aiming: !!u.target, seen: u.seen })) }),
+    debug: () => ({ time, shots: { ...shots }, units: units.map((u) => ({ team: u.team, x: +u.x.toFixed(1), z: +u.z.toFixed(1), alive: u.alive, aiming: !!u.target, seen: u.seen, hiding: u.hideT > 0 })) }),
   };
 }

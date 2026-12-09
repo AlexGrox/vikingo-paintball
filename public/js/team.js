@@ -98,14 +98,17 @@ function tick() {
     el('span.th-mine', { title: 'Bajas de tu equipo' }, `🔴 ${game.score.red}`),
     el('span.th-blue', { title: 'Bajas del equipo azul' }, `🔵 ${game.score.blue}`)
   );
-  // eliminado: hacia dónde y a cuántos metros está tu bandera
-  status.hidden = !game.out || game.over;
-  if (!status.hidden) {
+  // eliminado: hacia dónde y a cuántos metros está tu bandera; en el círculo de tu bandera: zona de baja
+  const zone = !game.out && scene().team.inZone;
+  status.hidden = (!game.out && !zone) || game.over;
+  if (!status.hidden && game.out) {
     const h = scene().team.flagHint();
     status.replaceChildren(
       el('strong', {}, 'Estás eliminado'),
       ` · volvé a tu bandera roja ${arrowFor(h.angle)} ${Math.max(0, Math.round(h.dist - 2))} m`
     );
+  } else if (!status.hidden) {
+    status.replaceChildren(el('strong', {}, 'Zona de baja'), ' · acá no podés disparar ni te pueden eliminar');
   }
   if (!game.over && left <= 0) finish();
 }

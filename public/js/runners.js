@@ -31,7 +31,7 @@ const UPV = new THREE.Vector3(0, 1, 0);
  * @param {THREE.Object3D[]} o.occluders  objetos que pueden taparlo (para elegir recorridos visibles)
  * @param {()=>boolean} [o.canShoot]  si puede disparar a la cámara (solo en la portada)
  * @param {(x:number, y:number, color:string)=>void} [o.onScreenHit]  bola que revienta en pantalla (x, y en 0..1)
- * @param {boolean} [o.shadows]  si el soldado proyecta sombra
+ * @param {boolean|'body'} [o.shadows]  si el soldado proyecta sombra ('body': solo el cuerpo, más liviana)
  */
 export function createRunner({ scene, camera, isClear, groundHeight, occluders, canShoot = () => false, onScreenHit, spawnTries = 10, shadows = false }) {
   const R = (a, b) => a + (b - a) * Math.random();

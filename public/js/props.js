@@ -221,17 +221,34 @@ function drumGeometry() {
   return drumGeoCache;
 }
 
-function drumTexture(baseHex, arc) {
-  const W = 1024, H = 512;
-  const [c, g] = canvas(W, H);
-  const [hc, hg] = canvas(W, H);
-  const base = new THREE.Color(baseHex);
-  const css = (col, k = 1) => `rgb(${Math.round(col.r * 255 * k)},${Math.round(col.g * 255 * k)},${Math.round(col.b * 255 * k)})`;
-  g.fillStyle = css(base);
+/* Una sola textura para todos los bidones, dibujada una vez a la mitad de la resolución de antes:
+   - map: pintura gris clara con desgaste, óxido, arañazos y etiqueta
+   - paintMask: cuánto se ve la pintura en cada punto (blanco: toda; negro: tapada por óxido, metal gastado o etiqueta);
+     ahí el gris se cambia por el color de cada bidón
+   - normalMap: aros y abolladuras */
+const DRUM_PAINT = 235; // gris de la pintura en la textura
+let drumTexCache = null;
+function drumTexture(arc) {
+  if (drumTexCache) return drumTexCache;
+  const W = 1024, H = 512; // coordenadas de dibujo; los lienzos miden la mitad (512 × 256)
+  const [c, g] = canvas(W / 2, H / 2);
+  const [hc, hg] = canvas(W / 2, H / 2);
+  const [mc, mg] = canvas(W / 2, H / 2);
+  for (const x of [g, hg, mg]) x.scale(0.5, 0.5);
+  g.fillStyle = `rgb(${DRUM_PAINT},${DRUM_PAINT},${DRUM_PAINT})`;
   g.fillRect(0, 0, W, H);
   hg.fillStyle = 'rgb(128,128,128)';
   hg.fillRect(0, 0, W, H);
-  // variación de la pintura
+  mg.fillStyle = '#fff';
+  mg.fillRect(0, 0, W, H);
+  /** Lo que tapa la pintura: se dibuja con su color en el mapa y en negro (misma opacidad) en la máscara */
+  const cover = (rgb, alpha, draw) => {
+    g.fillStyle = g.strokeStyle = `rgba(${rgb},${alpha})`;
+    mg.fillStyle = mg.strokeStyle = `rgba(0,0,0,${alpha})`;
+    draw(g);
+    draw(mg);
+  };
+  // variación de la pintura (se tiñe con ella)
   for (let i = 0; i < 60; i++) {
     const x = R(0, W), y = R(0, H), r = R(20, 90);
     const grd = g.createRadialGradient(x, y, 0, x, y, r);
@@ -240,45 +257,52 @@ function drumTexture(baseHex, arc) {
     g.fillStyle = grd;
     g.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  // etiqueta/estarcido descolorido
-  g.fillStyle = 'rgba(235,230,210,.55)';
+  // etiqueta/estarcido descolorido; el texto es de la pintura (más oscura)
   const ly = H * (arc[10] + arc[13]) / 2;
-  g.fillRect(W * 0.1, ly - 22, W * 0.16, 44);
-  g.fillStyle = css(base, 0.5);
-  g.font = 'bold 30px Impact, sans-serif';
+  cover('235,230,210', 0.55, (x) => x.fillRect(W * 0.1, ly - 22, W * 0.16, 44));
+  g.fillStyle = `rgb(${DRUM_PAINT / 2},${DRUM_PAINT / 2},${DRUM_PAINT / 2})`;
+  mg.fillStyle = '#fff';
   // el torno recorre la textura al revés: el texto se dibuja en espejo para leerse bien
-  g.save();
-  g.translate(W * 0.24, ly + 11);
-  g.scale(-1, 1);
-  g.fillText('200 L', 0, 0);
-  g.restore();
+  for (const x of [g, mg]) {
+    x.font = 'bold 30px Impact, sans-serif';
+    x.save();
+    x.translate(W * 0.24, ly + 11);
+    x.scale(-1, 1);
+    x.fillText('200 L', 0, 0);
+    x.restore();
+  }
   // bordes y aros gastados: metal oscuro y óxido
   const wearBand = (v, w) => {
     for (let i = 0; i < 260; i++) {
-      const x = R(0, W), y = v * H + R(-w, w);
-      g.fillStyle = rnd() < 0.55 ? `rgba(60,45,35,${R(0.4, 0.9)})` : `rgba(140,70,30,${R(0.3, 0.7)})`;
-      g.fillRect(x, y, R(3, 18), R(1, 4));
+      const x = R(0, W), y = v * H + R(-w, w), rw = R(3, 18), rh = R(1, 4);
+      if (rnd() < 0.55) cover('60,45,35', R(0.4, 0.9), (k) => k.fillRect(x, y, rw, rh));
+      else cover('140,70,30', R(0.3, 0.7), (k) => k.fillRect(x, y, rw, rh));
     }
   };
   for (const j of [2, 7, 12, 16]) wearBand(arc[j], 9);
   // arañazos
   for (let i = 0; i < 140; i++) {
-    const x = R(0, W), y = R(0, H), len = R(8, 55), a = R(-0.4, 0.4) + (rnd() < 0.5 ? 0 : Math.PI / 2);
-    g.strokeStyle = rnd() < 0.85 ? `rgba(70,62,55,${R(0.25, 0.55)})` : `rgba(170,168,160,${R(0.12, 0.3)})`;
-    g.lineWidth = R(0.6, 1.6);
-    g.beginPath();
-    g.moveTo(x, y);
-    g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
-    g.stroke();
+    const x = R(0, W), y = R(0, H), len = R(8, 55), a = R(-0.4, 0.4) + (rnd() < 0.5 ? 0 : Math.PI / 2), lw = R(0.6, 1.6);
+    const line = (k) => {
+      k.lineWidth = lw;
+      k.beginPath();
+      k.moveTo(x, y);
+      k.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+      k.stroke();
+    };
+    if (rnd() < 0.85) cover('70,62,55', R(0.25, 0.55), line);
+    else cover('170,168,160', R(0.12, 0.3), line);
   }
   // churretes de óxido que bajan desde el borde superior (en la textura, V alta = arriba)
   for (let i = 0; i < 28; i++) {
-    const x = R(0, W), y0 = arc[16] * H, len = R(30, 160);
-    const grd = g.createLinearGradient(0, y0, 0, y0 - len);
-    grd.addColorStop(0, `rgba(120,55,20,${R(0.4, 0.8)})`);
-    grd.addColorStop(1, 'rgba(120,55,20,0)');
-    g.fillStyle = grd;
-    g.fillRect(x, y0 - len, R(2, 6), len);
+    const x = R(0, W), y0 = arc[16] * H, len = R(30, 160), w = R(2, 6), al = R(0.4, 0.8);
+    for (const [k, rgb] of [[g, '120,55,20'], [mg, '0,0,0']]) {
+      const grd = k.createLinearGradient(0, y0, 0, y0 - len);
+      grd.addColorStop(0, `rgba(${rgb},${al})`);
+      grd.addColorStop(1, `rgba(${rgb},0)`);
+      k.fillStyle = grd;
+      k.fillRect(x, y0 - len, w, len);
+    }
   }
   // abolladuras (solo en el relieve)
   for (let i = 0; i < 14; i++) {
@@ -289,29 +313,50 @@ function drumTexture(baseHex, arc) {
     hg.fillStyle = grd;
     hg.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  // rugosidad: pintura semimate, óxido mate
-  const map = tex(c);
-  const normalMap = tex(normalFromHeight(hc, 1.5), { srgb: false });
-  return { map, normalMap };
+  drumTexCache = {
+    map: tex(c),
+    normalMap: tex(normalFromHeight(hc, 0.75), { srgb: false }), // la mitad de píxeles: la mitad de fuerza para el mismo relieve
+    paintMask: tex(mc, { srgb: false }),
+  };
+  return drumTexCache;
 }
 
 const drumMats = new Map();
+let drumCap = null; // tapones: una geometría y un material para todos
 /** Bidón listo para colocar (origen en la base). color: 0xRRGGBB */
 export function createDrum(color) {
   const { geo, arc } = drumGeometry();
   if (!drumMats.has(color)) {
-    const t = drumTexture(color, arc);
-    drumMats.set(color, new THREE.MeshStandardMaterial({ ...t, metalness: 0.55, roughness: 0.52, normalScale: new THREE.Vector2(0.8, 0.8) }));
+    const t = drumTexture(arc);
+    // el color de la pintura, igual que cuando cada color tenía su propia textura
+    const k = new THREE.Color(color);
+    const paint = new THREE.Vector3(k.r, k.g, k.b);
+    const mat = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, metalness: 0.55, roughness: 0.52, normalScale: new THREE.Vector2(0.8, 0.8) });
+    // se cambia el gris de la pintura por el color del bidón donde la máscara lo indica (la cuenta se hace en sRGB,
+    // como cuando se dibujaba el lienzo: así el óxido y los arañazos quedan igual que antes)
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uPaint = { value: paint };
+      sh.uniforms.uPaintMask = { value: t.paintMask };
+      sh.fragmentShader = 'uniform vec3 uPaint;\nuniform sampler2D uPaintMask;\n' + sh.fragmentShader.replace(
+        '#include <map_fragment>',
+        '#include <map_fragment>\n\tvec3 drumS = sRGBTransferOETF(vec4(diffuseColor.rgb, 1.0)).rgb + (uPaint - ' + (DRUM_PAINT / 255).toFixed(4) +
+          ') * texture2D(uPaintMask, vMapUv).r;\n\tdiffuseColor.rgb = sRGBTransferEOTF(vec4(max(drumS, 0.0), 1.0)).rgb;'
+      );
+    };
+    mat.customProgramCacheKey = () => 'bidon';
+    drumMats.set(color, mat);
   }
   const g = new THREE.Group();
   const body = new THREE.Mesh(geo, drumMats.get(color));
   body.castShadow = body.receiveShadow = true;
   g.add(body);
   // tapones de la tapa
-  const capMat = new THREE.MeshStandardMaterial({ color: 0x4a4a48, metalness: 0.8, roughness: 0.4 });
-  const capGeo = lathe([[0, 0.014], [0.03, 0.014], [0.034, 0.008], [0.034, 0], [0.03, -0.002]].reverse(), 16).geo;
+  drumCap ||= {
+    mat: new THREE.MeshStandardMaterial({ color: 0x4a4a48, metalness: 0.8, roughness: 0.4 }),
+    geo: lathe([[0, 0.014], [0.03, 0.014], [0.034, 0.008], [0.034, 0], [0.03, -0.002]].reverse(), 16).geo,
+  };
   for (const [x, z, s] of [[0.17, 0.05, 1], [-0.16, -0.08, 0.7]]) {
-    const cap = new THREE.Mesh(capGeo, capMat);
+    const cap = new THREE.Mesh(drumCap.geo, drumCap.mat);
     cap.position.set(x, 0.862, z);
     cap.scale.setScalar(s);
     g.add(cap);

@@ -16,7 +16,7 @@ import { createAtmosphere } from './atmosphere.js';
 import { mediaUrl } from './media.js';
 import { createDrum, DRUM_HEIGHT, createWoodBarrel, cardboardMaterial, thatchMaterial } from './props.js';
 import { createRunner, PAINT as RUNNER_PAINT } from './runners.js';
-import { createSquad, BASES, BASE_REACH, clampToDiamond } from './squad.js';
+import { createSquad, BASES, BASE_REACH, clampToDiamond, inBaseZone } from './squad.js';
 import { buildHopper } from './hopper.js';
 import { createLinks3D } from './links3d.js';
 import { screenSplat, preloadScreenSplats, floatMessage } from './screen-splats.js';
@@ -69,6 +69,37 @@ function makeCanvas(w, h) {
   c.width = w;
   c.height = h;
   return [c, c.getContext('2d')];
+}
+
+/** Une en una sola pieza las mallas fijas de `root` que comparten material (menos llamadas de dibujo y de sombra).
+ *  No toca las de `keep` (y lo que cuelga de ellas), las instanciadas, las de varios materiales ni las que
+ *  tienen datos propios (carteles, enlaces, piezas que se mueven). Se llama antes de ubicar `root` en la escena. */
+function mergeStatic(root, keep = []) {
+  const skip = new Set();
+  for (const k of keep) k.traverse((o) => skip.add(o));
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert();
+  const buckets = new Map();
+  root.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || skip.has(o) || Array.isArray(o.material) || Object.keys(o.userData).length) return;
+    const g = o.geometry;
+    const key = [o.material.uuid, o.castShadow, o.receiveShadow, !!g.index, Object.keys(g.attributes).sort().join()].join('|');
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(o);
+  });
+  const m = new THREE.Matrix4();
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    const geos = list.map((o) => o.geometry.clone().applyMatrix4(m.multiplyMatrices(inv, o.matrixWorld)));
+    const geo = mergeGeometries(geos);
+    for (const g of geos) g.dispose();
+    if (!geo) continue;
+    const mesh = new THREE.Mesh(geo, list[0].material);
+    mesh.castShadow = list[0].castShadow;
+    mesh.receiveShadow = list[0].receiveShadow;
+    for (const o of list) o.removeFromParent();
+    root.add(mesh);
+  }
 }
 
 /* ---------- texturas procedurales ---------- */
@@ -597,7 +628,10 @@ function loadImage(src) {
 /* ==========================================================================
    Marcadora procedural (eje +Z = cañón, origen en la empuñadura)
    ========================================================================== */
-function buildMarker({ hopper = true } = {}) {
+/** Tolva de las marcadoras del exhibidor de la Tienda: se ven de lejos, alcanza con menos detalle */
+const RACK_HOPPER_DETAIL = 0.4;
+
+function buildMarker({ hopper = true, hopperDetail = 1 } = {}) {
   /* Marcadora estilo carabina táctica (tipo Bravo One) con loader encima.
      Ejes: +Z = cañón, +Y = arriba; origen sobre el gatillo. Medidas aprox. en metros. */
   const root = new THREE.Group();
@@ -716,7 +750,7 @@ function buildMarker({ hopper = true } = {}) {
   add(new THREE.TubeGeometry(hose, 28, 0.0055, 8), steel, 0, 0, 0);
   add(cylZ(0.009, 0.009, 0.022, 12), metal, 0, -0.13, -0.085).rotation.x = Math.PI / 2 + 0.6;
 
-  if (hopper) root.add(buildHopper());
+  if (hopper) root.add(buildHopper({ detail: hopperDetail }));
 
   root.traverse((o) => o.isMesh && (o.castShadow = true));
   const muzzle = new THREE.Object3D();
@@ -1026,10 +1060,10 @@ function rebuildMarkerMesh(mesh) {
 }
 
 /** Crea una marcadora a partir del modelo GLB (con o sin loader) */
-function markerFromTemplate(tpl, { hopper = true } = {}) {
+function markerFromTemplate(tpl, { hopper = true, hopperDetail = 1 } = {}) {
   const root = new THREE.Group();
   root.add(tpl.inner.clone());
-  if (hopper) root.add(buildHopper());
+  if (hopper) root.add(buildHopper({ detail: hopperDetail }));
   const muzzle = new THREE.Object3D();
   muzzle.position.set(0, 0.032, tpl.muzzleZ + 0.005);
   root.add(muzzle);
@@ -1165,9 +1199,11 @@ function trophy(color) {
 /* Fuego animado: hoja de fotogramas con transparencia (generada a partir de un GIF de fuego) */
 const FIRE = { url: 'img/fuego-sheet.webp', cols: 9, rows: 9, frames: 73, fps: 25 };
 let fireImage = null;
+const fireSource = new THREE.Source(null);
 function fireTexture() {
   // cada antorcha tiene su propia textura (comparte la imagen) para ir en un fotograma distinto
   const tex = new THREE.Texture();
+  tex.source = fireSource; // la misma imagen (una sola copia en la placa de video); cada una mueve su recorte
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.repeat.set(1 / FIRE.cols, 1 / FIRE.rows);
   fireWaiting.push(tex);
@@ -1177,10 +1213,8 @@ function fireTexture() {
 const fireWaiting = [];
 function applyFire(img) {
   if (!img) return;
-  for (const tex of fireWaiting.splice(0)) {
-    tex.image = img;
-    tex.needsUpdate = true;
-  }
+  fireSource.data = img;
+  for (const tex of fireWaiting.splice(0)) tex.needsUpdate = true;
 }
 /** Descarga diferida de la hoja del fuego (788 KB): solo se ve en Ranking */
 function loadFire() {
@@ -1270,11 +1304,11 @@ function buildStations({ scene, woodMat, logMat, solid }) {
       r.rotation.x = s * ang;
     }
     const tri = new THREE.Shape([new THREE.Vector2(-2.3, 0), new THREE.Vector2(2.3, 0), new THREE.Vector2(0, 1.55)]);
+    const gableMat = woodMat.clone(); // los dos hastiales comparten el material (de doble cara)
+    gableMat.side = THREE.DoubleSide;
     for (const s of [-1, 1]) {
-      const gable = add(g, new THREE.ShapeGeometry(tri), woodMat, s * (L / 2 - 0.01), top, 0);
+      const gable = add(g, new THREE.ShapeGeometry(tri), gableMat, s * (L / 2 - 0.01), top, 0);
       gable.rotation.y = s * Math.PI / 2;
-      gable.material = woodMat.clone();
-      gable.material.side = THREE.DoubleSide;
       // vigas cruzadas en el hastial (cabezas de dragón)
       for (const k of [-1, 1]) {
         const beam = add(g, new THREE.BoxGeometry(0.14, 2.4, 0.14), dark, s * (L / 2 + 0.35), top + 1.7, 0);
@@ -1316,6 +1350,7 @@ function buildStations({ scene, woodMat, logMat, solid }) {
     // cartel de la sección sobre postes
     signPosts(g, -1.2, D / 2 + 1.9, 2.9, 2.4, logMat);
     slot(g, 'reservas', -1.2, 2.25, D / 2 + 1.95, 2.2);
+    mergeStatic(g);
     place(g, 'reservas');
   }
 
@@ -1331,15 +1366,17 @@ function buildStations({ scene, woodMat, logMat, solid }) {
     stripes.wrapS = THREE.RepeatWrapping;
     stripes.repeat.set(2, 1);
     const canvasMat = new THREE.MeshStandardMaterial({ map: stripes, roughness: 0.9, side: THREE.DoubleSide });
-    for (const [x, z] of [[-1.9, -1.2], [1.9, -1.2], [-1.9, 1.3], [1.9, 1.3]]) add(g, new THREE.CylinderGeometry(0.08, 0.08, 2.75, 8), logMat, x, 1.37, z);
+    const poleGeo = new THREE.CylinderGeometry(0.08, 0.08, 2.75, 8);
+    for (const [x, z] of [[-1.9, -1.2], [1.9, -1.2], [-1.9, 1.3], [1.9, 1.3]]) add(g, poleGeo, logMat, x, 1.37, z);
     add(g, new THREE.BoxGeometry(3.6, 1.0, 0.85), woodMat, 0, 0.5, 0.95);
     add(g, new THREE.BoxGeometry(3.8, 2.6, 0.1), woodMat, 0, 1.3, -1.25);
     const roof = add(g, new THREE.BoxGeometry(4.3, 0.05, 3.1), canvasMat, 0, 2.8, 0.05);
     roof.rotation.x = 0.13;
     add(g, new THREE.BoxGeometry(4.3, 0.32, 0.03), canvasMat, 0, 2.47, 1.62);
     // marcadoras expuestas en la pared
+    const pegGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.12, 6).rotateX(Math.PI / 2);
     for (let i = 0; i < 3; i++) {
-      const m = buildMarker({ hopper: i === 2 }).root;
+      const m = buildMarker({ hopper: i === 2, hopperDetail: RACK_HOPPER_DETAIL }).root;
       m.scale.setScalar(1.25);
       m.rotation.y = Math.PI / 2;
       m.position.set(-0.1, 1.0 + i * 0.52, -1.1);
@@ -1347,26 +1384,30 @@ function buildStations({ scene, woodMat, logMat, solid }) {
       m.traverse((o) => (o.userData.noHit = true));
       g.add(m);
       rack.push(m);
-      for (const px of [-0.45, 0.3]) add(g, new THREE.CylinderGeometry(0.015, 0.015, 0.12, 6).rotateX(Math.PI / 2), logMat, px, 0.94 + i * 0.52, -1.15);
+      for (const px of [-0.45, 0.3]) add(g, pegGeo, logMat, px, 0.94 + i * 0.52, -1.15);
     }
-    // cajas de bolas de colores sobre el mostrador
+    // cajas de bolas de colores sobre el mostrador: las 120 bolas son una sola malla (cada una con su color)
     const ballGeo = new THREE.SphereGeometry(0.034, 6, 4);
+    const boxGeo = new THREE.BoxGeometry(0.52, 0.16, 0.42);
+    const balls = new THREE.InstancedMesh(ballGeo, new THREE.MeshLambertMaterial(), 120);
+    const mtx = new THREE.Matrix4(), ballCol = new THREE.Color();
     ['#ffd60a', '#ff3b1f', '#27e36b', '#1e90ff'].forEach((col, ci) => {
       const cx = -1.35 + ci * 0.62;
-      add(g, new THREE.BoxGeometry(0.52, 0.16, 0.42), woodMat, cx, 1.08, 0.95);
-      const inst = new THREE.InstancedMesh(ballGeo, new THREE.MeshLambertMaterial({ color: col }), 30);
-      const mtx = new THREE.Matrix4();
+      add(g, boxGeo, woodMat, cx, 1.08, 0.95);
+      ballCol.set(col);
       for (let k = 0; k < 30; k++) {
         mtx.makeTranslation(cx - 0.2 + (k % 6) * 0.08, 1.18 + Math.floor(k / 18) * 0.04, 0.8 + (Math.floor(k / 6) % 3) * 0.13);
-        inst.setMatrixAt(k, mtx);
+        balls.setMatrixAt(ci * 30 + k, mtx);
+        balls.setColorAt(ci * 30 + k, ballCol);
       }
-      g.add(inst);
     });
+    g.add(balls);
     const box = cardboardMaterial(); // cajas de cartón con cinta
     add(g, new THREE.BoxGeometry(0.55, 0.42, 0.45), box, 2.45, 0.21, 1.4);
     add(g, new THREE.BoxGeometry(0.5, 0.38, 0.42), box, 2.42, 0.61, 1.38).rotation.y = 0.2;
     add(g, new THREE.BoxGeometry(0.55, 0.42, 0.45), box, -2.5, 0.21, 1.2).rotation.y = -0.3;
     slot(g, 'tienda', 0, 3.25, 1.45, 2.4);
+    mergeStatic(g, rack);
     place(g, 'tienda');
   }
 
@@ -1403,6 +1444,7 @@ function buildStations({ scene, woodMat, logMat, solid }) {
       torches.push(t);
     }
     slot(g, 'ranking', 0, 5.95, -1.6, 2.4);
+    mergeStatic(g, [...torches.filter((t) => t.isObject3D), banner.mesh]);
     place(g, 'ranking');
   }
 
@@ -1458,7 +1500,7 @@ function buildStations({ scene, woodMat, logMat, solid }) {
   /** Sustituye las marcadoras procedurales del expositor por el modelo GLB */
   function swapRack(tpl) {
     rack.forEach((old, i) => {
-      const m = markerFromTemplate(tpl, { hopper: old.userData.hopper }).root;
+      const m = markerFromTemplate(tpl, { hopper: old.userData.hopper, hopperDetail: RACK_HOPPER_DETAIL }).root;
       m.position.copy(old.position);
       m.rotation.copy(old.rotation);
       m.scale.copy(old.scale);
@@ -1562,12 +1604,14 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   /* ----- fondo fotográfico: panorama curvo con fondo.png ----- */
   loadImage(BACKDROP.url).then((img) => {
     if (!img) return;
-    const [c, g] = makeCanvas(img.width, img.height);
+    // en el celular, a la mitad de resolución (la pantalla es chica): ocupa la cuarta parte en la placa de video
+    const k = QUALITY.mobile ? Math.min(1, 1024 / img.width) : 1;
+    const [c, g] = makeCanvas(Math.round(img.width * k), Math.round(img.height * k));
     // dibujado en espejo: el cilindro se ve desde dentro
     g.save();
     g.translate(c.width, 0);
     g.scale(-1, 1);
-    g.drawImage(img, 0, 0);
+    g.drawImage(img, 0, 0, c.width, c.height);
     g.restore();
     // borde superior fundido con el cielo
     g.globalCompositeOperation = 'destination-in';
@@ -1601,10 +1645,22 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const solids = []; // objetos que reciben impactos
   const solid = (o) => (solids.push(o), o);
   const colliders = []; // obstáculos redondos {x, z, r} que frenan al jugador al recorrer el campo
+  /** Rectángulo macizo (centro cx, cz; medio ancho hw y medio fondo hd; giro rot como rotation.y) hecho con obstáculos redondos chicos */
+  function boxColliders(cx, cz, hw, hd, rot = 0, cell = 0.5) {
+    const nx = Math.max(1, Math.ceil((2 * hw) / cell)), nz = Math.max(1, Math.ceil((2 * hd) / cell));
+    const sx = (2 * hw) / nx, sz = (2 * hd) / nz, r = Math.hypot(sx, sz) / 2;
+    const c = Math.cos(rot), s = Math.sin(rot);
+    const out = [];
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+      const lx = -hw + sx * (i + 0.5), lz = -hd + sz * (j + 0.5);
+      out.push({ x: cx + lx * c + lz * s, z: cz - lx * s + lz * c, r });
+    }
+    return out;
+  }
 
   /* ----- suelo ----- */
-  const SEG = QUALITY.mobile ? 80 : 160;
-  const BLOCK = QUALITY.mobile ? 8 : 10;
+  const SEG = QUALITY.mobile ? 80 : 112; // cuadros de 4 m en el celular y de 2,9 m en la PC (el relieve es suave)
+  const BLOCK = 8; // cuadros por bloque para los rayos (SEG tiene que ser múltiplo)
   const groundGeo = new THREE.PlaneGeometry(320, 320, SEG, SEG).rotateX(-Math.PI / 2);
   {
     const pos = groundGeo.attributes.position;
@@ -1689,6 +1745,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   }
 
   /* ----- bidones ----- */
+  const drumSpots = [];
   {
     // bidones metálicos de 200 L con aros, tapa, pintura gastada y óxido (ver props.js)
     const colors = [0x8e2a1a, 0x24476e, 0x3d5228, 0x8e2a1a, 0x5c5e60, 0xa8821f];
@@ -1705,6 +1762,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       scene.add(b);
       solid(drum.children[0]);
       colliders.push({ x, z, r: 0.5 });
+      drumSpots.push({ x, z }); // los jugadores de la computadora se agachan detrás
     }
   }
 
@@ -1756,7 +1814,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     isClear: isClearArea,
     occluders: solids,
     spawnTries: QUALITY.spawnTries,
-    shadows: !QUALITY.mobile,
+    shadows: QUALITY.mobile ? 'body' : true, // en el celular, sombra liviana (solo el cuerpo)
     // solo dispara a la cámara en la portada y con la cámara quieta
     canShoot: () => mode === 'home' && !tween,
     onScreenHit: screenSplat,
@@ -1774,11 +1832,11 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     colliders,
     solids,
     groundHeight: terrainHeight,
-    shadows: !QUALITY.mobile,
+    shadows: QUALITY.mobile ? 'body' : true, // en el celular, sombra liviana (solo el cuerpo)
     onSolidHit: (hit, dir, color) => paintHit(hit, dir, color, false),
     onBurst: (point, normal, color) => burst(point, normal, color),
     onPlayerHit: (x, y, color) => {
-      if (team.playerOut || team.safe > 0) return;
+      if (team.playerOut || team.safe > 0 || playerInZone()) return;
       team.playerOut = true;
       team.outT = 0;
       squad.showBeacon(true);
@@ -1789,6 +1847,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     },
     onOut: (who, by) => teamApi.onEvent?.('out', { team: who, by }),
     onBack: (who) => teamApi.onEvent?.('back', { team: who }),
+    covers: drumSpots,
   });
   /** Volviste a tu bandera: recuperás la vida */
   function playerBack() {
@@ -1797,7 +1856,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     squad.showBeacon(false);
     teamApi.onEvent?.('player-back');
   }
+  /** ¿Estás dentro del círculo de tu bandera (zona de baja)? Ahí no podés disparar ni te pueden eliminar */
+  function playerInZone() {
+    return team.active && WALK.active && inBaseZone('red', WALK.x, WALK.z);
+  }
   Object.defineProperty(teamApi, 'playerOut', { get: () => team.playerOut }); // (Object.assign copiaría el valor, no el getter)
+  Object.defineProperty(teamApi, 'inZone', { get: () => !team.playerOut && playerInZone() });
   if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__vpSquad = squad; // pruebas automáticas en el PC
 
   /* ----- caja de palés en primer plano (como en la foto) ----- */
@@ -1805,30 +1869,30 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   {
     const crate = new THREE.Group();
     const W = 1.6, H = 1.05, D = 1.15, slatH = 0.14, gap = 0.07;
+    // las tablas y los parantes se unen en una sola pieza (una sola llamada de dibujo y de sombra)
     const slatGeoW = new THREE.BoxGeometry(W, slatH, 0.035);
     const slatGeoD = new THREE.BoxGeometry(0.035, slatH, D);
+    const postGeo = new THREE.BoxGeometry(0.08, H + 0.05, 0.08);
+    const parts = [];
+    const place = new THREE.Object3D();
+    const addPart = (geo, x, y, z, rz = 0) => {
+      place.position.set(x, y, z);
+      place.rotation.set(0, 0, rz);
+      place.updateMatrix();
+      parts.push(geo.clone().applyMatrix4(place.matrix));
+    };
     for (let y = slatH / 2 + 0.02; y < H; y += slatH + gap) {
-      for (const z of [-D / 2, D / 2]) {
-        const s = new THREE.Mesh(slatGeoW, woodMat);
-        s.position.set(0, y, z);
-        s.rotation.z = R(-0.01, 0.01);
-        crate.add(s);
-      }
-      for (const x of [-W / 2, W / 2]) {
-        const s = new THREE.Mesh(slatGeoD, woodMat);
-        s.position.set(x, y, 0);
-        crate.add(s);
-      }
+      for (const z of [-D / 2, D / 2]) addPart(slatGeoW, 0, y, z, R(-0.01, 0.01));
+      for (const x of [-W / 2, W / 2]) addPart(slatGeoD, x, y, 0);
     }
-    for (const x of [-W / 2, W / 2]) for (const z of [-D / 2, D / 2]) {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(0.08, H + 0.05, 0.08), woodMat);
-      p.position.set(x, (H + 0.05) / 2, z);
-      crate.add(p);
-    }
-    crate.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; solid(o); } });
+    for (const x of [-W / 2, W / 2]) for (const z of [-D / 2, D / 2]) addPart(postGeo, x, (H + 0.05) / 2, z);
+    const wood = new THREE.Mesh(mergeGeometries(parts), woodMat);
+    for (const g of [slatGeoW, slatGeoD, postGeo, ...parts]) g.dispose();
+    wood.castShadow = wood.receiveShadow = true;
+    crate.add(solid(wood));
     crate.position.set(-2.3, 0, -3.6);
     crate.rotation.y = 0.32;
-    for (const k of [-0.5, 0, 0.5]) colliders.push({ x: -2.3 + Math.cos(0.32) * k, z: -3.6 - Math.sin(0.32) * k, r: 0.62 });
+    colliders.push(...boxColliders(-2.3, -3.6, W / 2, D / 2, 0.32));
     scene.add(crate);
     crateGroup = crate;
     crateFrontZ = D / 2 + 0.0175;
@@ -1890,10 +1954,41 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   gate.add(ladder);
   const towerParts = [beam, postL, postR, postBackL, postBackR, crossTop, crossMid, ...towerFrames, ...towerBraces];
   for (const o of towerParts) gate.add(o);
-  for (const o of [...towerParts, ...rails, ...rungs]) { o.castShadow = true; solid(o); }
+  // las piezas sueltas solo sirven de molde: se dibuja una sola pieza unida (mergeTower, al final de layout)
+  for (const o of [...towerParts, ...rails, ...rungs]) o.visible = false;
+  const towerMerged = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({
+    map: towerWood.map, bumpMap: towerWood.bumpMap, bumpScale: 2.6, roughness: 0.95, metalness: 0, vertexColors: true,
+  }));
+  towerMerged.castShadow = towerMerged.receiveShadow = true; // también recibe sombra (la del tronco sobre los postes, etc.)
+  gate.add(solid(towerMerged));
+  /** Une todas las piezas de madera de la torre y la escalera en una sola malla: cada pieza conserva su
+   *  repetición de textura (pasada a sus coordenadas) y su tono (como color de vértice) */
+  function mergeTower() {
+    gate.updateMatrixWorld(true);
+    const inv = gate.matrixWorld.clone().invert(), m = new THREE.Matrix4(), tint = new THREE.Color();
+    const geos = [...towerParts, ...rails, ...rungs].map((o) => {
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      g.applyMatrix4(m.multiplyMatrices(inv, o.matrixWorld));
+      const { repeat, offset } = o.material.map;
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * repeat.x + offset.x, uv.getY(i) * repeat.y + offset.y);
+      tint.copy(o.material.color);
+      const col = new Float32Array(uv.count * 3);
+      for (let i = 0; i < uv.count; i++) tint.toArray(col, i * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+      g.clearGroups();
+      return g;
+    });
+    const merged = mergeGeometries(geos);
+    for (const g of geos) g.dispose();
+    towerMerged.geometry.dispose();
+    towerMerged.geometry = merged;
+  }
 
   const gatePosts = Array.from({ length: 4 }, () => ({ x: 0, z: -DEPTH, r: 0.3 }));
   colliders.push(...gatePosts);
+  const towerBlock = []; // la planta de la torre y de la escalera (se rehace en layout: cambia con el ancho de la pantalla)
   for (const b of [BASES.red, BASES.blue]) colliders.push({ x: b.x, z: b.z, r: 0.25 }); // mástiles de las banderas
   colliders.push({ x: -2.1, z: -26.6, r: 0.3 }, { x: 2.1, z: -26.6, r: 0.3 }); // postes del cartel de Juegos
   colliders.push({ x: STATIONS.reservas.prop[0], z: STATIONS.reservas.prop[1], r: 4.8 }); // casa larga
@@ -2225,6 +2320,14 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     rungs.forEach((r, i) => { r.scale.set(ladW + ladD + 0.1 * lk, lk, lk); r.position.set(0, (ladLen * (i + 1)) / (LADDER_RUNGS + 1), 0); });
     tile(railMat, ladLen, ladD);
     tile(rungMat, ladW + ladD + 0.1 * lk, ladD);
+    // nadie atraviesa la torre (entre los cuatro postes, cerrada por los soportes en X) ni la escalera
+    for (const c of towerBlock) colliders.splice(colliders.indexOf(c), 1);
+    towerBlock.length = 0;
+    towerBlock.push(
+      ...boxColliders(0, -DEPTH - towerD / 2, postX, towerD / 2),
+      ...boxColliders(0, (baseZ - DEPTH) / 2, (ladW + ladD) / 2 + 0.05, (baseZ + DEPTH) / 2)
+    );
+    colliders.push(...towerBlock);
 
     /* ----- carteles: la mitad a cada lado de la torre, colgados del tronco ----- */
     const nL = Math.floor(n / 2), nR = n - nL;
@@ -2255,6 +2358,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     htmlLabels = QUALITY.mobile || camera.aspect < 1;
     // el encuadre de la estación depende del ancho de pantalla
     if (mode === 'station' && currentStation) stationPose = poseFor(currentStation);
+    mergeTower();
   }
 
   async function refresh(c) {
@@ -2593,7 +2697,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
 
   function shoot() {
     const now = performance.now();
-    if (now - lastShot < 120 || team.playerOut) return;
+    if (now - lastShot < 120 || team.playerOut || playerInZone()) return;
     lastShot = now;
     if (shotCount++ === 0 && onFirstShot) onFirstShot();
     if (onShot) onShot();
@@ -2878,7 +2982,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         if (WALK.active ? Math.hypot(WALK.x - BASES.red.x, WALK.z - BASES.red.z) < BASE_REACH : team.outT > 8) playerBack();
       }
     }
-    squad.update(dt, !team.playerOut && team.safe <= 0 && mode === 'home' && !tween);
+    squad.update(dt, !team.playerOut && team.safe <= 0 && !playerInZone() && mode === 'home' && !tween);
     const kick = gunRecoil.userData.kick || 0;
     gunRecoil.position.z = -kick * 0.045;
     gunRecoil.rotation.x = -kick * 0.12;
@@ -3071,6 +3175,6 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       return mode;
     },
   };
-  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) Object.assign(window, { __vpScene: api, __vpCamera: camera, __vpWorld: scene }); // pruebas automáticas en el PC
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) Object.assign(window, { __vpScene: api, __vpCamera: camera, __vpWorld: scene, __vpColliders: colliders }); // pruebas automáticas en el PC
   return api;
 }
