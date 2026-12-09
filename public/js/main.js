@@ -11,7 +11,7 @@ import { openLinkWidget } from './widgets.js';
 import { updatePriceData } from './seo.js';
 import { initWalk } from './walk.js';
 import { initAnalytics, trackPage, trackEvent } from './analytics.js';
-import { initVoucher, refreshVoucher, registerHit } from './voucher.js';
+import { initTeam } from './team.js';
 import { floatMessage } from './screen-splats.js';
 import { isPageOnly, renderHomeLegal } from './legal.js';
 
@@ -22,7 +22,7 @@ const hint = $('#hint');
 const welcome = $('#welcome');
 const loader = $('#loader');
 let scene = null;
-let walkMode = null; // recorrido a pie: lo activa el juego del voucher
+let walkMode = null; // recorrido a pie: lo activa el juego en equipo
 let shots = 0, soldierHits = 0, reportedShots = 0, reportedHits = 0; // disparos de esta visita (Analytics)
 let navToken = 0; // invalida navegaciones anteriores si el usuario cambia de destino a mitad de viaje
 let shownKey = null; // sección cuya página está visible
@@ -199,7 +199,6 @@ async function start() {
   initAdmin({
     onAuth: (on) => {
       if (!on) store.editing = false;
-      refreshVoucher();
       if (shownKey) renderSection(shownKey, { keepScroll: true });
     },
     onEditing: (on) => {
@@ -213,7 +212,6 @@ async function start() {
     if (type === 'content' || type === 'labels') {
       applySite();
       scene && scene.refresh(store.content);
-      refreshVoucher();
       if (shownKey) {
         if (type === 'content') renderSection(shownKey, { keepScroll: true });
         else renderTabs(shownKey);
@@ -264,7 +262,7 @@ async function start() {
         onRunnerHit: () => {
           soldierHits++;
           trackEvent('impacto_soldado');
-          if (!registerHit()) floatMessage('¡Baja!'); // durante el juego del voucher muestra el contador
+          floatMessage('¡Baja!');
         },
         onFirstShot: () => {
           trackEvent('primer_disparo');
@@ -274,7 +272,7 @@ async function start() {
       })
     );
     home.classList.add('has-scene');
-    walkMode = initWalk({ scene, home, button: $('#btn-walk'), onStart: dismissWelcome }); // recorrer el campo a pie (solo durante el voucher)
+    walkMode = initWalk({ scene, home, button: $('#btn-walk'), onStart: dismissWelcome }); // recorrer el campo a pie (solo durante el juego en equipo)
   } catch (e) {
     console.error('Escena 3D no disponible:', e);
     home.classList.add('no-webgl');
@@ -299,14 +297,14 @@ async function start() {
   window.addEventListener('hashchange', route); // enlaces antiguos escritos a mano
   if (!shownKey) trackPage('/', document.title); // visita a la portada
 
-  // juego «Jugar por un Voucher»
-  initVoucher({
+  // juego «Jugar en equipo» (2 contra 2); reemplaza al botón del voucher (voucher.js queda sin usar)
+  initTeam({
     getScene: () => scene,
     navigate,
     onStart: () => {
       dismissWelcome();
       hint.classList.add('gone');
-      walkMode?.begin(); // al jugar por el voucher se puede caminar por el campo
+      walkMode?.begin(); // durante la partida se camina por el campo
       startMusic(); // y suena el tema de Vikingo (no antes: la página abre en silencio)
     },
     onEnd: () => { walkMode?.end(); endMusic(); }, // termina el recorrido y la música

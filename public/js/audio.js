@@ -35,8 +35,8 @@ function noise(t, dur, { type = 'lowpass', freq = 1200, q = 0.8, gain = 0.5, att
   return f;
 }
 
-/** Disparo de marcadora: "thump" neumático */
-export function playShot() {
+/** Disparo de marcadora: "thump" neumático (volume: más bajo para los disparos lejanos) */
+export function playShot(volume = 1) {
   if (!ensure()) return;
   const t = ctx.currentTime;
   const o = ctx.createOscillator();
@@ -44,12 +44,12 @@ export function playShot() {
   o.type = 'sine';
   o.frequency.setValueAtTime(180, t);
   o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
-  g.gain.setValueAtTime(0.7, t);
+  g.gain.setValueAtTime(0.7 * volume, t);
   g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
   o.connect(g).connect(ctx.destination);
   o.start(t);
   o.stop(t + 0.16);
-  const f = noise(t, 0.09, { type: 'bandpass', freq: 2400, q: 0.6, gain: 0.45 });
+  const f = noise(t, 0.09, { type: 'bandpass', freq: 2400, q: 0.6, gain: 0.45 * volume });
   f.frequency.exponentialRampToValueAtTime(600, t + 0.09);
 }
 

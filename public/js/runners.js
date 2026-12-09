@@ -241,9 +241,19 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
     return hitTest(segRay);
   }
 
+  let enabled = true;
   return {
     hitTest,
     segmentHit,
+    /** Durante el juego en equipo no cruza nadie: se va el que está y no aparece otro hasta volver a activarlo */
+    setEnabled(on) {
+      enabled = !!on;
+      if (enabled) return;
+      run = null;
+      holder.visible = false;
+      arrow.visible = false;
+      wait = R(1, 2.5);
+    },
     /** Alcanzado: queda eliminado (ya no dispara, levanta la marcadora, da media vuelta y se va caminando).
      *  Devuelve true solo la primera vez en cada pasada (una baja por pasada). */
     markHit() {
@@ -259,6 +269,7 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
     },
     update(dt) {
       updateBalls(dt);
+      if (!enabled) return;
       if (!run) {
         wait -= dt;
         if (wait <= 0 && !spawn()) wait = 0.12; // sin recorrido válido aún: seguir buscando en los próximos fotogramas

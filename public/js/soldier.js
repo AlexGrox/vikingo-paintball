@@ -1,5 +1,6 @@
 /* ==========================================================================
-   Jugador de paintball 3D que cruza corriendo (lo usa runners.js)
+   Jugador de paintball 3D: el que cruza corriendo (runners.js) y los del juego en equipo (squad.js;
+   el compañero lleva chaleco verde y brazalete rojo: opción ally de loadSoldier)
    - Modelo: «Character (Type Tactical Man 1)» de LokitoBlu, máscara «Paintball Mask» de Lud985 y
      rifle «Low Poly Colt M4A1» de puresaltt (Sketchfab, CC BY 4.0; los créditos figuran al pie de las páginas).
      Armado en Blender con los scripts de tools/soldado/ (chaleco negro, brazalete azul, tolva de la tienda,
@@ -96,8 +97,47 @@ function lighten(m) {
 
 const smooth = (v) => v * v * (3 - 2 * v);
 
-/** Arma el jugador a partir del GLB ya cargado. Devuelve un grupo con los pies en y = 0 que mira hacia +Z. */
-export function buildSoldier(gltf, { shadows = false } = {}) {
+/* Equipo del jugador (juego en equipo): chaleco verde y brazalete rojo. El modelo trae el del equipo azul
+   (chaleco negro y brazalete azul). El chaleco está pintado dentro de la textura de la chaqueta: la versión verde
+   es otra imagen (tools/soldado/pintar_chaleco.py … verde). El brazalete está en los colores de vértice de «Liso». */
+const VEST_GREEN = 'models/chaleco_verde.jpg';
+const ARMBAND_RED = [0.45, 0.006, 0.006]; // lineal (≈ #b30f0f)
+let vestPromise = null;
+function loadVest() {
+  vestPromise ||= new THREE.TextureLoader().loadAsync(VEST_GREEN).then((t) => {
+    t.flipY = false; // como las texturas del GLB
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  });
+  return vestPromise;
+}
+/** Viste al jugador con los colores de nuestro equipo (copia materiales y colores: no toca a los demás) */
+function dressAlly(model, vest) {
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = [].concat(o.material);
+    const vestMat = mats.find((m) => m.name === 'material_6');
+    if (vestMat) {
+      const m = vestMat.clone();
+      m.map = vest;
+      o.material = Array.isArray(o.material) ? o.material.map((x) => (x === vestMat ? m : x)) : m;
+    }
+    const col = o.geometry.attributes.color;
+    if (col && mats.some((m) => m.name === 'Liso')) {
+      // brazalete: los únicos vértices azules (los demás son negros o grises casi negros)
+      const g = o.geometry.clone();
+      const c = g.attributes.color;
+      for (let i = 0; i < c.count; i++) {
+        if (c.getZ(i) > 0.06 && c.getZ(i) > 4 * c.getX(i)) c.setXYZ(i, ...ARMBAND_RED);
+      }
+      o.geometry = g;
+    }
+  });
+}
+
+/** Arma el jugador a partir del GLB ya cargado. Devuelve un grupo con los pies en y = 0 que mira hacia +Z.
+ *  vest: textura del chaleco verde (jugador de nuestro equipo); sin ella, equipo azul. */
+export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
   const model = cloneSkinned(gltf.scene);
   model.updateMatrixWorld(true);
   const bone = (n) => model.getObjectByName('mixamorig' + n);
@@ -117,6 +157,7 @@ export function buildSoldier(gltf, { shadows = false } = {}) {
     o.material = Array.isArray(o.material) ? o.material.map(lighten) : lighten(o.material);
     if (!o.isSkinnedMesh) rifle.push(o); // rifle y tolva (cuelgan de la mano derecha)
   });
+  if (vest) dressAlly(model, vest);
 
   const muzzle = model.getObjectByName('Boca') || new THREE.Object3D();
 
@@ -252,8 +293,8 @@ export function buildSoldier(gltf, { shadows = false } = {}) {
 }
 
 let gltfPromise = null;
-/** Carga el modelo (una sola vez) y arma el jugador */
-export function loadSoldier(opts) {
+/** Carga el modelo (una sola vez) y arma el jugador. ally: con los colores de nuestro equipo. */
+export function loadSoldier({ ally = false, ...opts } = {}) {
   gltfPromise ||= new GLTFLoader().loadAsync(SOLDIER_GLB);
-  return gltfPromise.then((g) => buildSoldier(g, opts));
+  return Promise.all([gltfPromise, ally ? loadVest() : null]).then(([g, vest]) => buildSoldier(g, { ...opts, vest }));
 }

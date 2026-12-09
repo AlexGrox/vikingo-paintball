@@ -119,10 +119,10 @@ body.walking .welcome, body.walking .hint, body.walking #legal-strip { display: 
 body.walking .hud-tools { bottom: auto; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); }
 body.walking #scene { touch-action: none; }
 /* el botón del voucher se hace chico para no tapar los carteles */
-body.walking #voucher-btn { top: calc(var(--admin-h) + max(6px, env(safe-area-inset-top))); padding: 5px 14px 5px 10px; font-size: 14px; animation: none; }
-body.walking #voucher-btn .vb-icon { font-size: 16px; }
-body.walking #voucher-hud { top: calc(var(--admin-h) + max(6px, env(safe-area-inset-top))); font-size: clamp(18px, 3vw, 24px); }
-body.walking #voucher-hud span { padding: 4px 12px; }
+body.walking #voucher-btn, body.walking #team-btn { top: calc(var(--admin-h) + max(6px, env(safe-area-inset-top))); padding: 5px 14px 5px 10px; font-size: 14px; animation: none; }
+body.walking #voucher-btn .vb-icon, body.walking #team-btn .vb-icon { font-size: 16px; }
+body.walking #voucher-hud, body.walking #team-hud { top: calc(var(--admin-h) + max(6px, env(safe-area-inset-top))); font-size: clamp(18px, 3vw, 24px); }
+body.walking #voucher-hud span, body.walking #team-hud span { padding: 4px 12px; }
 .walk-ui {
   --pad: clamp(104px, 36vh, 156px);
   position: absolute; inset: 0; z-index: 6; pointer-events: none;
@@ -332,7 +332,7 @@ body.in-section .float-msg { display: none; }
 }
 
 /* ---------------- Juego «Jugar por un Voucher» ---------------- */
-#voucher-btn {
+#voucher-btn, #team-btn {
   position: absolute; left: 50%; top: calc(var(--admin-h) + max(18px, env(safe-area-inset-top))); transform: translateX(-50%);
   pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
   padding: 10px 22px 10px 16px; border-radius: 999px; border: 2px solid #5a3a08;
@@ -341,23 +341,41 @@ body.in-section .float-msg { display: none; }
   box-shadow: 0 6px 22px rgba(0, 0, 0, .45), 0 0 0 0 rgba(255, 200, 60, .6);
   animation: voucher-pulse 2.4s ease-in-out infinite;
 }
-#voucher-btn:hover { filter: brightness(1.08); }
-#voucher-btn:disabled { opacity: .6; cursor: wait; }
-#voucher-btn .vb-icon { font-size: 20px; }
-#voucher-btn[hidden] { display: none; }
+#voucher-btn:hover, #team-btn:hover { filter: brightness(1.08); }
+#voucher-btn:disabled, #team-btn:disabled { opacity: .6; cursor: wait; }
+#voucher-btn .vb-icon, #team-btn .vb-icon { font-size: 20px; }
+#voucher-btn[hidden], #team-btn[hidden] { display: none; }
 @keyframes voucher-pulse { 50% { box-shadow: 0 6px 22px rgba(0, 0, 0, .45), 0 0 0 10px rgba(255, 200, 60, 0); } }
-#voucher-hud {
+#voucher-hud, #team-hud {
   position: absolute; left: 50%; top: calc(var(--admin-h) + max(18px, env(safe-area-inset-top))); transform: translateX(-50%);
   display: flex; gap: 10px; pointer-events: none;
   font-family: var(--font-display); font-size: clamp(24px, 3.4vw, 34px); line-height: 1; color: #fff6df;
 }
-#voucher-hud[hidden] { display: none; }
-#voucher-hud span {
+#voucher-hud[hidden], #team-hud[hidden] { display: none; }
+#voucher-hud span, #team-hud span {
   padding: 8px 16px; border-radius: 12px; background: rgba(15, 10, 6, .66); border: 1px solid var(--line-strong);
   backdrop-filter: blur(4px); text-shadow: 0 2px 6px rgba(0, 0, 0, .6); font-variant-numeric: tabular-nums;
 }
-#voucher-hud .vh-time.urgent { color: #ff7a5a; border-color: #ff7a5a; animation: hint-pulse .8s ease-in-out infinite; }
-body.in-section #voucher-btn, body.in-section #voucher-hud { display: none; }
+#voucher-hud .vh-time.urgent, #team-hud .vh-time.urgent { color: #ff7a5a; border-color: #ff7a5a; animation: hint-pulse .8s ease-in-out infinite; }
+body.in-section #voucher-btn, body.in-section #voucher-hud, body.in-section #team-btn, body.in-section #team-hud { display: none; }
+/* ---------------- Juego «Jugar en equipo» (2 contra 2): mismo botón que el voucher, en verde ---------------- */
+#team-btn { background: linear-gradient(#5fd36a, #2f9a3c); border-color: #0f3d16; color: #08200c; animation-name: team-pulse; }
+@keyframes team-pulse { 50% { box-shadow: 0 6px 22px rgba(0, 0, 0, .45), 0 0 0 10px rgba(80, 210, 100, 0); } }
+#team-hud .th-mine { color: #8ff09a; }
+#team-hud .th-blue { color: #9cc4ff; }
+/* aviso mientras estás eliminado: hacia dónde queda tu bandera */
+#team-status {
+  position: absolute; left: 50%; top: calc(var(--admin-h) + max(18px, env(safe-area-inset-top)) + 58px); transform: translateX(-50%);
+  pointer-events: none; white-space: nowrap; padding: 6px 16px; border-radius: 12px;
+  background: rgba(120, 18, 10, .78); border: 1px solid #ff7a5a; color: #fff6df;
+  font-family: var(--font-ui); font-size: clamp(15px, 2vw, 19px); text-shadow: 0 2px 6px rgba(0, 0, 0, .6);
+  animation: hint-pulse 1.2s ease-in-out infinite;
+}
+#team-status[hidden] { display: none; }
+body.walking #team-status { top: calc(var(--admin-h) + max(6px, env(safe-area-inset-top)) + 44px); }
+body.in-section #team-status { display: none; }
+.voucher-intro .team-green { color: #7fe08a; }
+.voucher-intro .team-blue { color: #8fb8ff; }
 .voucher-intro p { margin: 0 0 .8em; font-size: 17px; line-height: 1.5; }
 .voucher-prize { font-size: 19px; line-height: 1.5; margin: 0 0 18px; color: #fff6df; }
 .voucher-form .form-grid, .voucher-form .field { margin-bottom: 6px; }
@@ -372,7 +390,7 @@ body.in-section #voucher-btn, body.in-section #voucher-hud { display: none; }
 .voucher-account { font-size: 15px !important; color: var(--muted, #bba98a); word-break: break-word; }
 .linklike { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 @media (max-width: 760px) {
-  #voucher-btn { font-size: 16px; padding: 9px 18px 9px 13px; }
+#voucher-btn, #team-btn { font-size: 16px; padding: 9px 18px 9px 13px; }
 }
 
 /* ---------------- Bolas que revientan en la pantalla ---------------- */

@@ -16,6 +16,7 @@ import { createAtmosphere } from './atmosphere.js';
 import { mediaUrl } from './media.js';
 import { createDrum, DRUM_HEIGHT, createWoodBarrel, cardboardMaterial, thatchMaterial } from './props.js';
 import { createRunner, PAINT as RUNNER_PAINT } from './runners.js';
+import { createSquad, BASES, BASE_REACH, clampToDiamond } from './squad.js';
 import { buildHopper } from './hopper.js';
 import { createLinks3D } from './links3d.js';
 import { screenSplat, preloadScreenSplats, floatMessage } from './screen-splats.js';
@@ -1405,11 +1406,13 @@ function buildStations({ scene, woodMat, logMat, solid }) {
     place(g, 'ranking');
   }
 
-  /* ---------- JUEGOS: banderas de equipo y cartel en la entrada del fuerte ---------- */
+  /* ---------- JUEGOS: banderas de equipo y cartel en la entrada del fuerte ----------
+     Las banderas están en las puntas del campo del juego en equipo (squad.js): la roja detrás de la
+     posición de salida de la portada y la azul dentro del pasillo del fuerte. */
   {
     const flags = [
-      { x: -9.5, z: -19.5, c: flagCanvas('#b3261a', '#6e140c') },
-      { x: 9.5, z: -21.5, c: flagCanvas('#1f5fa8', '#0f3462') },
+      { ...BASES.red, c: flagCanvas('#b3261a', '#6e140c') },
+      { ...BASES.blue, c: flagCanvas('#1f5fa8', '#0f3462') },
     ];
     for (const f of flags) {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 4.6, 8), new THREE.MeshStandardMaterial({ color: 0xcfcfcf, metalness: 0.8, roughness: 0.3 }));
@@ -1760,6 +1763,43 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     groundHeight: terrainHeight,
   });
 
+  /* ----- juego en equipo (2 contra 2): los jugadores que maneja la computadora (squad.js) ----- */
+  // active: hay partida; playerOut: te eliminaron (no disparás hasta volver a tu bandera); safe: segundos sin que te
+  // puedan pegar al volver; outT: segundos eliminado (sin caminar por el campo, volvés solo a los 8 s)
+  const team = { active: false, playerOut: false, safe: 0, outT: 0 };
+  const teamApi = { onEvent: null }; // la partida (team.js) se entera de las bajas
+  const squad = createSquad({
+    scene,
+    camera,
+    colliders,
+    solids,
+    groundHeight: terrainHeight,
+    shadows: !QUALITY.mobile,
+    onSolidHit: (hit, dir, color) => paintHit(hit, dir, color, false),
+    onBurst: (point, normal, color) => burst(point, normal, color),
+    onPlayerHit: (x, y, color) => {
+      if (team.playerOut || team.safe > 0) return;
+      team.playerOut = true;
+      team.outT = 0;
+      squad.showBeacon(true);
+      screenSplat(x, y, color);
+      screenSplat(Math.min(0.85, x + 0.12), Math.max(0.2, y - 0.1), color);
+      playSplat(1);
+      teamApi.onEvent?.('player-out');
+    },
+    onOut: (who, by) => teamApi.onEvent?.('out', { team: who, by }),
+    onBack: (who) => teamApi.onEvent?.('back', { team: who }),
+  });
+  /** Volviste a tu bandera: recuperás la vida */
+  function playerBack() {
+    team.playerOut = false;
+    team.safe = 1.5;
+    squad.showBeacon(false);
+    teamApi.onEvent?.('player-back');
+  }
+  Object.defineProperty(teamApi, 'playerOut', { get: () => team.playerOut }); // (Object.assign copiaría el valor, no el getter)
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__vpSquad = squad; // pruebas automáticas en el PC
+
   /* ----- caja de palés en primer plano (como en la foto) ----- */
   let crateGroup = null, crateFrontZ = 0;
   {
@@ -1854,6 +1894,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
 
   const gatePosts = Array.from({ length: 4 }, () => ({ x: 0, z: -DEPTH, r: 0.3 }));
   colliders.push(...gatePosts);
+  for (const b of [BASES.red, BASES.blue]) colliders.push({ x: b.x, z: b.z, r: 0.25 }); // mástiles de las banderas
+  colliders.push({ x: -2.1, z: -26.6, r: 0.3 }, { x: 2.1, z: -26.6, r: 0.3 }); // postes del cartel de Juegos
   colliders.push({ x: STATIONS.reservas.prop[0], z: STATIONS.reservas.prop[1], r: 4.8 }); // casa larga
   colliders.push({ x: STATIONS.tienda.prop[0], z: STATIONS.tienda.prop[1], r: 2.8 }); // puesto de mercado
 
@@ -2372,6 +2414,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   function resolveWalk(x, z) {
     const d = Math.hypot(x / 1.3, z + 16);
     if (d > WALK_LIMIT) { const k = WALK_LIMIT / d; x *= k; z = -16 + (z + 16) * k; }
+    if (team.active) [x, z] = clampToDiamond(x, z, PLAYER_R); // en el juego en equipo, dentro de la cinta
     for (let it = 0; it < 2; it++) {
       for (const c of colliders) {
         const dx = x - c.x, dz = z - c.z, rr = c.r + PLAYER_R;
@@ -2435,7 +2478,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     fire: walkFire,
     setMove(x, y) { WALK.mx = clamp(x, -1, 1); WALK.my = clamp(y, -1, 1); },
     look(dYaw, dPitch) {
-      WALK.yaw = clamp(WALK.yaw + dYaw, -YAW_MAX, YAW_MAX);
+      // en el juego en equipo se gira entero (tu bandera queda detrás de donde arrancás)
+      WALK.yaw = team.active ? WALK.yaw + dYaw : clamp(WALK.yaw + dYaw, -YAW_MAX, YAW_MAX);
       WALK.pitch = clamp(WALK.pitch + dPitch, PITCH_MIN, PITCH_MAX);
     },
   });
@@ -2525,7 +2569,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     // la mira se marca sobre carteles y sobre los enlaces (placas de redes sociales y de ubicación)
     crosshair.classList.toggle('target', !!(ud.section || ud.link));
     // y se pone roja sobre el soldado (si no hay nada delante de él)
-    const rHit = runner.hitTest(raycaster);
+    const rHit = runner.hitTest(raycaster) || squad.hitTest(raycaster);
     crosshair.classList.toggle('enemy', !!rHit && (!hit || rHit.distance < hit.distance));
     setLinkTip(ud.link || null);
     pointerDirty = false;
@@ -2547,7 +2591,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
 
   function shoot() {
     const now = performance.now();
-    if (now - lastShot < 120) return;
+    if (now - lastShot < 120 || team.playerOut) return;
     lastShot = now;
     if (shotCount++ === 0 && onFirstShot) onFirstShot();
     if (onShot) onShot();
@@ -2587,6 +2631,15 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     else floatMessage('¡Baja!');
   }
 
+  /** Bola que le pega a un jugador del equipo azul (juego en equipo) */
+  function hitSquad(ball, h) {
+    scene.remove(ball.mesh);
+    ball.mesh.material.dispose();
+    burst(h.point, camera.position.clone().sub(h.point).normalize(), ball.color);
+    playSplat(1);
+    if (squad.markHit(h.unit, camera.position)) teamApi.onEvent?.('out', { team: 'blue', by: 'red', byPlayer: true });
+  }
+
   function impact(ball) {
     scene.remove(ball.mesh);
     ball.mesh.material.dispose();
@@ -2600,7 +2653,11 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     raycaster.near = 0;
     raycaster.far = Infinity;
     if (!hit) return;
+    paintHit(hit, dir, ball.color, true);
+  }
 
+  /** Mancha y explosión donde pegó una bola. mine: tu disparo (los carteles y enlaces responden) */
+  function paintHit(hit, dir, color, mine) {
     const normal = new THREE.Vector3(0, 1, 0);
     if (hit.face) {
       normal.copy(hit.face.normal);
@@ -2613,8 +2670,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     }
     if (normal.dot(dir) > 0) normal.negate();
     const dist = camera.position.distanceTo(hit.point);
-    addSplat(hit, normal, ball.color, SPLAT_SIZE * R(0.8, 1.2)); // tamaño real, igual a cualquier distancia
-    burst(hit.point, normal, ball.color);
+    addSplat(hit, normal, color, SPLAT_SIZE * R(0.8, 1.2)); // tamaño real, igual a cualquier distancia
+    burst(hit.point, normal, color);
     playSplat(clamp(1.4 - dist / 30, 0.25, 1));
 
     const ud = hit.object.userData;
@@ -2622,12 +2679,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       const b = boards.find((x) => x.mesh === hit.object);
       if (b) b.swingV += 3.2;
       playWood();
-      if (!navigating && !navLocked) {
+      if (mine && !navigating && !navLocked) {
         navigating = true;
         const p = hit.point.clone().project(camera);
         const rect = canvas.getBoundingClientRect();
         const screen = { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
-        setTimeout(() => onSectionHit(ud.section, screen, '#' + ball.color.getHexString()), 320);
+        setTimeout(() => onSectionHit(ud.section, screen, '#' + color.getHexString()), 320);
       }
     } else if (ud.shield) {
       shield.swingV += 1.6;
@@ -2635,7 +2692,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     } else if (ud.link) {
       links.hit(ud.link);
       playWood();
-      if (onLinkHit && !navLocked) setTimeout(() => onLinkHit(ud.link), 380); // se ve la explosión y luego se abre el widget
+      if (mine && onLinkHit && !navLocked) setTimeout(() => onLinkHit(ud.link), 380); // se ve la explosión y luego se abre el widget
     }
   }
 
@@ -2811,6 +2868,15 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     if (linkKind) placeLinkTip();
     atmosphere.update(t);
     runner.update(dt);
+    if (team.active) {
+      team.safe = Math.max(0, team.safe - dt);
+      if (team.playerOut) {
+        team.outT += dt;
+        // recuperás la vida al llegar caminando a tu bandera (o sola a los 8 s si no estás recorriendo el campo)
+        if (WALK.active ? Math.hypot(WALK.x - BASES.red.x, WALK.z - BASES.red.z) < BASE_REACH : team.outT > 8) playerBack();
+      }
+    }
+    squad.update(dt, !team.playerOut && team.safe <= 0 && mode === 'home' && !tween);
     const kick = gunRecoil.userData.kick || 0;
     gunRecoil.position.z = -kick * 0.045;
     gunRecoil.rotation.x = -kick * 0.12;
@@ -2845,6 +2911,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       if (rHit) {
         balls.splice(i, 1);
         hitRunner(b, rHit.point);
+        continue;
+      }
+      const sHit = squad.segmentHit(b.aimAt, tmpV);
+      if (sHit) {
+        balls.splice(i, 1);
+        hitSquad(b, sHit);
         continue;
       }
       if (b.t >= 1) {
@@ -2948,7 +3020,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   } catch { /* si el navegador no lo admite, se compila al dibujar */ }
   frame();
 
-  return {
+  const api = {
     refresh,
     /** Bloquea la navegación por carteles/enlaces (mientras corre el juego del voucher) */
     setNavLocked(v) {
@@ -2970,8 +3042,30 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     },
     /** Recorrer el campo a pie (ver «modo caminar» arriba) */
     walk: walkApi,
+    /** Juego en equipo (2 contra 2): arranca y termina a los jugadores de la computadora; onEvent avisa las bajas */
+    team: Object.assign(teamApi, {
+      async start() {
+        Object.assign(team, { playerOut: false, safe: 0, outT: 0 });
+        runner.setEnabled(false);
+        await squad.start();
+        team.active = true;
+      },
+      stop() {
+        squad.stop();
+        Object.assign(team, { active: false, playerOut: false, safe: 0 });
+        runner.setEnabled(true);
+      },
+      /** Hacia dónde está tu bandera (para el aviso mientras estás eliminado): metros y ángulo respecto
+          de hacia donde mirás (0 = adelante, positivo = a la derecha) */
+      flagHint() {
+        const v = tmpV.set(BASES.red.x - camera.position.x, 0, BASES.red.z - camera.position.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
+        return { dist: Math.hypot(BASES.red.x - camera.position.x, BASES.red.z - camera.position.z), angle: Math.atan2(v.x, -v.z) };
+      },
+    }),
     get mode() {
       return mode;
     },
   };
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) Object.assign(window, { __vpScene: api, __vpCamera: camera, __vpWorld: scene }); // pruebas automáticas en el PC
+  return api;
 }
