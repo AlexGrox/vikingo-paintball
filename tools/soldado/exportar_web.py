@@ -19,7 +19,7 @@ usar(bpy.data.actions[KEEP[0]]); sc.frame_set(1)
 dg = bpy.context.evaluated_depsgraph_get()
 zs = []
 for o in bpy.data.objects:
-    if o.type == 'MESH' and not o.name.startswith(('Rifle_', 'Marcadora_')):
+    if o.type == 'MESH' and not o.name.startswith(('Rifle', 'Marcadora')):
         e = o.evaluated_get(dg); zs += [(e.matrix_world @ v.co).z for v in e.data.vertices]
 H = max(zs) - min(zs); print('ALTURA', round(H, 2))
 # velocidad del pie apoyado (para que no patine) y dirección del cañón
@@ -45,7 +45,7 @@ usar(bpy.data.actions[KEEP[0]]); sc.frame_set(1); dg = bpy.context.evaluated_dep
 b = (E.matrix_world.to_3x3() @ Vector((0, -1, 0))).normalized()
 pts = []
 for o in bpy.data.objects:
-    if o.type == 'MESH' and o.name.startswith('Rifle_'):
+    if o.type == 'MESH' and o.name.startswith('Rifle'):
         pts += [o.matrix_world @ v.co for v in o.data.vertices]
 mx = max(p.dot(b) for p in pts); tip = [p for p in pts if p.dot(b) > mx - 1.5]
 c = sum(tip, Vector()) / len(tip)

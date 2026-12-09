@@ -66,11 +66,12 @@ function cloneSkinned(source) {
   return clone;
 }
 
-/* Lo que el formato web no transporta de los materiales de Blender:
-   - la máscara toma el color de sus vértices oscurecido (×0,05 la carcasa, ×0,03 las rejillas): queda negra;
-   - en la ropa, el guante y las botas la aspereza sale de un cálculo sobre la textura: se deja mate. */
-const VERTEX_TINT = { 'material_6.001': 0.05, material_7: 0.03 };
+/* Lo que el formato web no transporta de los materiales de Blender: en la ropa, el guante y las botas la aspereza
+   sale de un cálculo sobre la textura: se deja mate. Las piezas de color liso (gorro, máscara, forro, brazalete en
+   «Liso»; rifle y tolva en «ArmaLiso») traen el color en los vértices (tools/soldado/optimizar.py); el visor
+   comparte esa malla pero usa su propio color. */
 const MATTE = new Set(['Body', 'Bottom', 'Glove', 'Shoes', 'material_6']);
+const OWN_COLOR = new Set(['MascaraVisor.001']);
 
 /** Material estándar (más liviano que el «físico» que arma el cargador por las extensiones de Blender) */
 function lighten(m) {
@@ -84,7 +85,7 @@ function lighten(m) {
       n[k] = v && typeof v.clone === 'function' && !v.isTexture ? v.clone() : v;
     }
   }
-  if (VERTEX_TINT[n.name]) n.color.setScalar(VERTEX_TINT[n.name]);
+  if (OWN_COLOR.has(n.name)) n.vertexColors = false;
   if (MATTE.has(n.name)) {
     n.roughness = 0.88;
     n.roughnessMap = n.metalnessMap = null;

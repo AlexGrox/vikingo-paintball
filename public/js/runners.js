@@ -172,7 +172,7 @@ export function createRunner({ scene, camera, isClear, groundHeight, occluders, 
 
   /* ---------------- disparos hacia la cámara ---------------- */
   const BALL_SPEED = 34;
-  const ballGeo = new THREE.SphereGeometry(0.045, 12, 8);
+  const ballGeo = new THREE.SphereGeometry(0.045, 8, 6); // calidad baja: se ven un instante
   const balls = [];
 
   function fire() {

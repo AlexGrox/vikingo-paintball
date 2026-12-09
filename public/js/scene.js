@@ -1,6 +1,6 @@
 /* ==========================================================================
    Escena 3D de la portada
-   - Campo de paintball (tierra, neumáticos, empalizada vikinga, caja)
+   - Campo de paintball (tierra, empalizada vikinga, caja)
    - Pórtico con 4 carteles de madera (menú) y escudo vikingo con el logo
    - Marcadora procedural en primera persona que apunta a la mira del ratón
    - Disparo de bolas de pintura con trayectoria, salpicadura y partículas
@@ -14,7 +14,7 @@ import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { playShot, playSplat, playWood } from './audio.js';
 import { createAtmosphere } from './atmosphere.js';
 import { mediaUrl } from './media.js';
-import { tireAssets, TIRE_HEIGHT, createDrum, DRUM_HEIGHT, createWoodBarrel, cardboardMaterial, thatchMaterial } from './props.js';
+import { createDrum, DRUM_HEIGHT, createWoodBarrel, cardboardMaterial, thatchMaterial } from './props.js';
 import { createRunner, PAINT as RUNNER_PAINT } from './runners.js';
 import { buildHopper } from './hopper.js';
 import { createLinks3D } from './links3d.js';
@@ -36,9 +36,9 @@ const IS_MOBILE = (typeof matchMedia === 'function' && matchMedia('(pointer: coa
   || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 export const QUALITY = IS_MOBILE
   ? { mobile: true, pixelRatio: 1.5, minPixelRatio: 1, antialias: true, shadowSize: 1024, softShadows: false,
-      shadowEvery: 3, mist: 26, rays: 20, mistDetail: false, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4, grass: 2200 }
+      shadowEvery: 3, mist: 26, rays: 20, mistDetail: false, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4, grass: 1500 }
   : { mobile: false, pixelRatio: 2, minPixelRatio: 1, antialias: true, shadowSize: 2048, softShadows: true,
-      shadowEvery: 2, mist: 80, rays: 42, mistDetail: true, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10, grass: 10000 };
+      shadowEvery: 2, mist: 80, rays: 42, mistDetail: true, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10, grass: 6000 };
 // Fondo fotográfico del escenario (public/img/fondo-pinos.webp: pinar con cielo, foto de Pexels 22504409 con el cielo
 // prolongado hacia arriba —espejo suavizado y más azul— para que, al mirar hacia arriba al caminar, no se vea el borde de la foto)
 const BACKDROP = {
@@ -274,7 +274,7 @@ function grassGroundTexture(maxAniso) {
 function tuftTexture(maxAniso) {
   const local = mulberry32(8812);
   const R = (a, b) => a + (b - a) * local();
-  const W = QUALITY.mobile ? 128 : 256, H = W;
+  const W = QUALITY.mobile ? 64 : 128, H = W; // textura chica: el pasto se ve de lejos y pesa menos
   const [c, g] = makeCanvas(W, H);
   const blades = 15;
   for (let i = 0; i < blades; i++) {
@@ -1349,11 +1349,11 @@ function buildStations({ scene, woodMat, logMat, solid }) {
       for (const px of [-0.45, 0.3]) add(g, new THREE.CylinderGeometry(0.015, 0.015, 0.12, 6).rotateX(Math.PI / 2), logMat, px, 0.94 + i * 0.52, -1.15);
     }
     // cajas de bolas de colores sobre el mostrador
-    const ballGeo = new THREE.SphereGeometry(0.034, 8, 6);
+    const ballGeo = new THREE.SphereGeometry(0.034, 6, 4);
     ['#ffd60a', '#ff3b1f', '#27e36b', '#1e90ff'].forEach((col, ci) => {
       const cx = -1.35 + ci * 0.62;
       add(g, new THREE.BoxGeometry(0.52, 0.16, 0.42), woodMat, cx, 1.08, 0.95);
-      const inst = new THREE.InstancedMesh(ballGeo, new THREE.MeshStandardMaterial({ color: col, roughness: 0.25 }), 30);
+      const inst = new THREE.InstancedMesh(ballGeo, new THREE.MeshLambertMaterial({ color: col }), 30);
       const mtx = new THREE.Matrix4();
       for (let k = 0; k < 30; k++) {
         mtx.makeTranslation(cx - 0.2 + (k % 6) * 0.08, 1.18 + Math.floor(k / 18) * 0.04, 0.8 + (Math.floor(k / 6) % 3) * 0.13);
@@ -1663,46 +1663,26 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   logTex.repeat.set(3, 1);
   const logMat = new THREE.MeshStandardMaterial({ map: logTex, roughness: 0.95 });
 
-  /* ----- neumáticos apilados ----- */
+  /* ----- neumáticos apilados: QUITADOS (pesaban mucho al dibujar) -----
+     Se siguen sacando los mismos números al azar que usaban, para que el resto del campo (bidones, troncos…)
+     quede exactamente donde estaba. */
   {
     const stacks = [];
     const tryAdd = (x, z, h) => {
       if (Math.abs(x) < 2.2 && z > -14) return;
-      if (z > -6 && Math.abs(x) < 5) return; // no tapar la marcadora
+      if (z > -6 && Math.abs(x) < 5) return;
       if (inClearZone(x, z, 0.8)) return;
       if (stacks.some((s) => Math.hypot(s.x - x, s.z - z) < 1.1)) return;
       stacks.push({ x, z, h });
     };
     for (let i = 0; i < 60 && stacks.length < 34; i++) tryAdd(R(-16, 16), R(-34, -3.5), Math.floor(R(2, 6)));
-    // muros de neumáticos
-    for (let i = 0; i < 4; i++) tryAdd(-6.5 + i * 0.95, -15, 3);
+    for (let i = 0; i < 4; i++) tryAdd(-6.5 + i * 0.95, -15, 3); // (eran los muros de neumáticos)
     for (let i = 0; i < 4; i++) tryAdd(4 + i * 0.95, -18, 4);
     for (let i = 0; i < 3; i++) tryAdd(-11 + i * 0.95, -7.5, 3);
-    for (const s of stacks) colliders.push({ x: s.x, z: s.z, r: 0.62 });
-    const total = stacks.reduce((a, s) => a + s.h, 0);
-    // neumático real: banda de rodadura con dibujo, flancos y caucho negro (ver props.js)
-    const { geo: tireGeo, mat: tireMat } = tireAssets(QUALITY.mobile ? 32 : 40);
-    const tire = new THREE.InstancedMesh(tireGeo, tireMat, total);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
-    let k = 0;
     for (const s of stacks) {
-      // (mismas llamadas aleatorias que antes: la distribución del campo no cambia)
-      const dusty = rnd() < 0.35 ? R(0.55, 0.75) : R(0.1, 0.2); // algunas pilas más polvorientas
-      for (let j = 0; j < s.h; j++) {
-        const tiltX = R(-0.05, 0.05), tiltZ = R(-0.05, 0.05), yaw = R(0, 6);
-        e.set(tiltX * 0.5, yaw, tiltZ * 0.5);
-        q.setFromEuler(e);
-        m.compose(new THREE.Vector3(s.x + R(-0.04, 0.04), TIRE_HEIGHT / 2 + j * TIRE_HEIGHT * 0.98, s.z + R(-0.04, 0.04)), q, new THREE.Vector3(1, 1, 1));
-        tire.setMatrixAt(k, m);
-        const v = 0.92 + R(-0.04, 0.04) + (dusty > 0.5 ? 0.25 : 0);
-        col.setRGB(v * 1.04, v, v * 0.94); // ligero tono de polvo/barro
-        tire.setColorAt(k, col);
-        k++;
-      }
+      rnd(); R(0, 1); // polvo de la pila
+      for (let j = 0; j < s.h; j++) { R(0, 1); R(0, 1); R(0, 1); R(0, 1); R(0, 1); R(0, 1); } // inclinación, giro, posición y color de cada neumático
     }
-    tire.castShadow = tire.receiveShadow = true;
-    solid(tire);
-    scene.add(tire);
   }
 
   /* ----- bidones ----- */
@@ -2019,13 +1999,10 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   {
     const card = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0); // ancho = escala X, alto = escala Y; la base en el suelo
     const tuftGeo = mergeGeometries([card, card.clone().rotateY(Math.PI / 2)]);
-    const grassCommon = {
-      map: tuftTexture(maxAniso), side: THREE.DoubleSide, alphaTest: 0.45,
-      alphaToCoverage: !QUALITY.mobile && QUALITY.antialias,
-    };
-    const grassMat = QUALITY.mobile
-      ? new THREE.MeshLambertMaterial({ ...grassCommon, color: new THREE.Color(1.12, 1.12, 1.12) })
-      : new THREE.MeshStandardMaterial({ ...grassCommon, roughness: 1, metalness: 0 });
+    // calidad baja en todos los equipos (material simple, sin bordes suavizados): el pasto es lo que más se repite
+    const grassMat = new THREE.MeshLambertMaterial({
+      map: tuftTexture(maxAniso), side: THREE.DoubleSide, alphaTest: 0.45, color: new THREE.Color(1.12, 1.12, 1.12),
+    });
     grassMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = grassUni.uTime;
       shader.uniforms.uWind = grassUni.uWind;
@@ -2066,7 +2043,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         const dx = x - o.x, dz = z - o.z, rr = o.r + 0.25;
         if (dx * dx + dz * dz < rr * rr) { blocked = true; break; }
       }
-      if (blocked) continue; // troncos, neumáticos, bidones, cajón…
+      if (blocked) continue; // troncos, bidones, cajón…
       const w = Rg(0.5, 0.85);
       p.set(x, terrainHeight(x, z) - 0.02, z);
       q.setFromAxisAngle(up, Rg(0, Math.PI * 2));
@@ -2077,7 +2054,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       n++;
     }
     blades.count = n;
-    blades.receiveShadow = !QUALITY.mobile; // en móvil el suelo ya proyecta sombras sin recalcularlas por cada mechón
+    blades.receiveShadow = false; // el suelo ya recibe las sombras: no se recalculan por cada mechón
     blades.frustumCulled = false; // una sola llamada de dibujo y casi todo el campo está a la vista
     scene.add(blades);
   }
@@ -2558,8 +2535,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   /* ----- proyectiles, salpicaduras y partículas ----- */
   const splatTextures = Array.from({ length: 6 }, splatCanvas);
   const dotTex = softDotTexture();
-  const ballGeo = new THREE.SphereGeometry(0.045, 14, 10);
-  const dropGeo = new THREE.SphereGeometry(0.014, 6, 5);
+  const ballGeo = new THREE.SphereGeometry(0.045, 8, 6); // bolitas en calidad baja (se ven un instante y chicas)
+  const dropGeo = new THREE.SphereGeometry(0.014, 4, 3);
   const shellGeo = new THREE.BoxGeometry(0.03, 0.004, 0.022); // trozo de la cáscara de gelatina
   const balls = [];
   const drops = [];
@@ -2582,7 +2559,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const aimFrom = raycaster.ray.origin.clone();
     const start = muzzle.getWorldPosition(new THREE.Vector3());
     const color = new THREE.Color(PAINT_COLORS[Math.floor(Math.random() * PAINT_COLORS.length)]);
-    const mesh = new THREE.Mesh(ballGeo, new THREE.MeshStandardMaterial({ color, roughness: 0.2, metalness: 0, emissive: color, emissiveIntensity: 0.25 }));
+    const mesh = new THREE.Mesh(ballGeo, new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.25 }));
     mesh.position.copy(start);
     scene.add(mesh);
     const dist = start.distanceTo(end);
@@ -2710,8 +2687,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const t1 = new THREE.Vector3().crossVectors(normal, Math.abs(normal.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)).normalize();
     const t2 = new THREE.Vector3().crossVectors(normal, t1);
     // 2) gotas en abanico, casi rasantes a la superficie, que vuelan como estelas
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.25 });
-    for (let i = 0; i < 20; i++) {
+    const mat = new THREE.MeshLambertMaterial({ color });
+    for (let i = 0; i < 12; i++) {
       const a = R(0, Math.PI * 2);
       const v = t1.clone().multiplyScalar(Math.cos(a)).addScaledVector(t2, Math.sin(a)).multiplyScalar(R(1.8, 5.2))
         .addScaledVector(normal, R(0.4, 2.4));
