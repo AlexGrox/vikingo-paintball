@@ -6,7 +6,8 @@
      El eliminado camina hasta su bandera y ahí recupera la vida; recién entonces vuelve a disparar.
    - La partida dura 5 minutos: gana el equipo con más bajas (si empatan, es empate).
    - Mientras dura se camina por el campo (walk.js), suena la música y los carteles no navegan.
-   - A Google Analytics van solo eventos (inicio y resultado).
+   - Botón «Salir»: pausa la partida y pregunta «¿Deseas salir del juego?»; si sale, termina sin resultado.
+   - A Google Analytics van solo eventos (inicio, resultado y salida antes de tiempo).
    ========================================================================== */
 import { el, modal, toast } from './ui.js';
 import { trackEvent } from './analytics.js';
@@ -19,13 +20,17 @@ let scene = () => null;
 let onStartCb = null;
 let onEndCb = null;
 let goTo = () => {};
+let onResumeCb = null;
 let btn = null;
 let hud = null;
 let status = null;
-let game = null; // { endAt, startedAt, timer, over, score: { red, blue }, mine, out }
+let stats = null;
+let exitBtn = null;
+let game = null; // { endAt, startedAt, timer, over, score: { red, blue }, mine, out, pausedAt }
 
-export function initTeam({ getScene, onStart, onEnd, navigate }) {
+export function initTeam({ getScene, onStart, onEnd, onResume, navigate }) {
   scene = getScene;
+  onResumeCb = onResume;
   onStartCb = onStart;
   onEndCb = onEnd;
   goTo = navigate;
@@ -33,8 +38,13 @@ export function initTeam({ getScene, onStart, onEnd, navigate }) {
     el('span.vb-icon', { 'aria-hidden': 'true' }, '⚔️'), LABEL);
   hud = el('div#team-hud', { hidden: true, 'aria-live': 'polite' });
   status = el('div#team-status', { hidden: true, role: 'status' });
+  // el botón queda fijo en el contador (solo se renuevan los números: así no se pierde un toque a mitad de camino)
+  stats = el('div.th-stats');
+  exitBtn = el('button.th-exit', { type: 'button', onclick: exitDialog, title: 'Terminar la partida' }, 'Salir ✕');
+  hud.append(stats, exitBtn);
   document.querySelector('#hud').append(btn, hud, status);
   refresh();
+  return { requestExit: exitDialog };
 }
 
 function refresh() {
@@ -72,7 +82,7 @@ async function startGame() {
   }
   btn.disabled = false;
   const now = performance.now();
-  game = { startedAt: now, endAt: now + SECONDS * 1000, timer: setInterval(tick, 250), over: false, score: { red: 0, blue: 0 }, mine: 0, out: false };
+  game = { startedAt: now, endAt: now + SECONDS * 1000, timer: setInterval(tick, 250), over: false, score: { red: 0, blue: 0 }, mine: 0, out: false, pausedAt: 0 };
   s.team.onEvent = onEvent;
   s.setNavLocked(true);
   onStartCb && onStartCb();
@@ -84,6 +94,46 @@ async function startGame() {
 }
 
 /** Flecha según hacia dónde queda tu bandera respecto de hacia donde mirás */
+/** Botón «Salir»: pausa la partida y pregunta antes de terminarla */
+function exitDialog() {
+  const s = scene();
+  if (!game || game.over || game.pausedAt) return;
+  game.pausedAt = performance.now();
+  s.team.setPaused(true);
+  let leaving = false;
+  modal({
+    title: '¿Deseas salir del juego?',
+    body: el('p.help', {}, 'La partida termina acá y no cuenta el resultado.'),
+    actions: [
+      { label: 'Seguir jugando', variant: 'ghost', onClick: (cl) => cl() },
+      { label: 'Salir', onClick: (cl) => { leaving = true; cl(); } },
+    ],
+    // se cierra también con Escape o tocando afuera: en ese caso sigue la partida. La reanudación va un instante
+    // después: el mismo Esc que cierra el cartel no tiene que volver a abrirlo (walk.js también escucha Esc)
+    onClose: () => {
+      if (leaving) return quit();
+      onResumeCb && onResumeCb(); // dentro del clic: el navegador deja volver a capturar el ratón
+      setTimeout(resume, 0);
+    },
+  });
+}
+
+function resume() {
+  if (!game?.pausedAt) return;
+  game.endAt += performance.now() - game.pausedAt; // el reloj no corrió mientras estuvo el cartel
+  game.pausedAt = 0;
+  scene()?.team?.setPaused(false);
+  tick();
+}
+
+function quit() {
+  const g = game;
+  if (!g) return;
+  clearInterval(g.timer);
+  trackEvent('equipo_salir', { bajas_equipo: g.score.red, bajas_azul: g.score.blue, bajas_propias: g.mine, segundos: Math.round(((g.pausedAt || performance.now()) - g.startedAt) / 1000) });
+  end();
+}
+
 function arrowFor(angle) {
   const a = ((angle % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI; // -π..π
   return ['⬇️', '↙️', '⬅️', '↖️', '⬆️', '↗️', '➡️', '↘️', '⬇️'][Math.round((a + Math.PI) / (Math.PI / 4))];
@@ -91,13 +141,14 @@ function arrowFor(angle) {
 
 function tick() {
   if (!game) return;
-  const left = game.over ? game.leftAtEnd : Math.max(0, game.endAt - performance.now());
+  const left = game.over ? game.leftAtEnd : Math.max(0, game.endAt - (game.pausedAt || performance.now()));
   const s = Math.ceil(left / 1000);
-  hud.replaceChildren(
+  stats.replaceChildren(
     el('span.vh-time' + (s <= 10 && !game.over ? '.urgent' : ''), {}, `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`),
     el('span.th-mine', { title: 'Bajas de tu equipo' }, `🔴 ${game.score.red}`),
     el('span.th-blue', { title: 'Bajas del equipo azul' }, `🔵 ${game.score.blue}`)
   );
+  exitBtn.hidden = game.over;
   // eliminado: hacia dónde y a cuántos metros está tu bandera; en el círculo de tu bandera: zona de baja
   const zone = !game.out && scene().team.inZone;
   status.hidden = (!game.out && !zone) || game.over;

@@ -143,7 +143,7 @@ function buildCourse(groundHeight) {
  * @param {(x:number, y:number, color:string)=>void} o.onPlayerHit  te pegaron (x, y: lugar de la pantalla, 0..1)
  * @param {(team:'blue'|'red', by:'blue'|'red')=>void} o.onOut  eliminaron a un jugador de la computadora (by: equipo que tiró)
  * @param {(team:'blue'|'red')=>void} [o.onBack]  un jugador de la computadora recuperó la vida en su bandera
- * @param {{x:number, z:number}[]} [o.covers]  tachos detrás de los que se agachan
+ * @param {{x:number, z:number, gap?:number}[]} [o.covers]  tachos y tarimas detrás de los que se agachan (gap: distancia del centro)
  */
 export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack, covers = [] }) {
   const units = [];
@@ -208,9 +208,11 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     for (const c of covers) {
       if (c === u.lastCover) continue; // no vuelve enseguida al mismo
       const dx = c.x - foe.x, dz = c.z - foe.z, dl = Math.hypot(dx, dz) || 1;
-      const x = c.x + (dx / dl) * HIDE_GAP, z = c.z + (dz / dl) * HIDE_GAP;
+      const gap = c.gap ?? HIDE_GAP;
+      const x = c.x + (dx / dl) * gap, z = c.z + (dz / dl) * gap;
       const d = Math.hypot(x - u.x, z - u.z);
       if (d < 2 || d > 16 || z < z0 || z > z1 || !inDiamond(x, z, 0.6) || inBaseZone(u.team, x, z, 0.8)) continue;
+      if (blocked(x, z, 0.35)) continue; // el lugar quedaría pegado a otro obstáculo (la otra tarima de una «L»)
       if (units.some((o) => o !== u && o.alive && Math.hypot((o.goal || o).x - x, (o.goal || o).z - z) < 2.5)) continue; // ocupado
       if (!pathClear(u.x, u.z, x, z)) continue;
       options.push({ x, z, cover: c, face: Math.atan2(-dx, -dz) }); // face: de cara al tacho (hacia el otro equipo)

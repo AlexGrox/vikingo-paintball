@@ -363,6 +363,17 @@ body.in-section #voucher-btn, body.in-section #voucher-hud, body.in-section #tea
 @keyframes team-pulse { 50% { box-shadow: 0 6px 22px rgba(0, 0, 0, .45), 0 0 0 10px rgba(80, 210, 100, 0); } }
 #team-hud .th-mine { color: #ff9a8a; }
 #team-hud .th-blue { color: #9cc4ff; }
+/* botón para terminar la partida antes de tiempo (el contador no recibe toques: el botón sí) */
+#team-hud .th-exit {
+  pointer-events: auto; cursor: pointer; align-self: center; padding: 8px 14px; border-radius: 12px;
+  background: rgba(120, 18, 10, .78); border: 1px solid #ff7a5a; color: #fff6df;
+  font-family: var(--font-ui); font-weight: 700; font-size: clamp(14px, 1.6vw, 17px); letter-spacing: .04em; text-transform: uppercase;
+  backdrop-filter: blur(4px); text-shadow: 0 2px 6px rgba(0, 0, 0, .6);
+}
+#team-hud .th-stats { display: contents; }
+#team-hud .th-exit:hover { background: rgba(160, 28, 16, .9); }
+#team-hud .th-exit[hidden] { display: none; }
+body.walking #team-hud .th-exit { padding: 5px 10px; font-size: 13px; }
 /* aviso mientras estás eliminado: hacia dónde queda tu bandera */
 #team-status {
   position: absolute; left: 50%; top: calc(var(--admin-h) + max(18px, env(safe-area-inset-top)) + 58px); transform: translateX(-50%);

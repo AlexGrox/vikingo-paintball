@@ -31,6 +31,14 @@ export function initWalk({ scene, home, button, onStart }) {
   let last = 0;
   let hadLock = false;
   let beginToken = 0; // invalida los reintentos de begin() si la partida ya terminó
+  let exitHandler = null; // durante la partida, «Salir» y Esc preguntan si querés dejar el juego (team.js)
+  function requestExit() {
+    if (!exitHandler) return walk.stop();
+    // el cartel necesita el ratón libre para elegir (sin que el soltarlo cuente como otro «salir»)
+    hadLock = false;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    exitHandler();
+  }
   const keys = new Set();
   const state = { move: null, aim: null, lastFire: 0 };
   const vibrate = (ms) => { try { navigator.vibrate?.(ms); } catch { /* sin vibración */ } };
@@ -48,7 +56,8 @@ export function initWalk({ scene, home, button, onStart }) {
     const hint = el('p.walk-hint', { role: 'status' }, TOUCH
       ? 'Izquierda: moverte · Derecha: apuntá y tocá para disparar'
       : 'W A S D: moverte · Mouse: apuntar · Clic: disparar · Esc: salir');
-    const exit = el('button.walk-exit', { type: 'button', 'aria-label': 'Salir del recorrido', onclick: () => walk.stop() }, icon('close', 18), el('span', {}, TOUCH ? 'Salir' : 'Salir (Esc)'));
+    const exit = el('button.walk-exit', { type: 'button', 'aria-label': 'Salir del recorrido', onclick: requestExit }, icon('close', 18), el('span', {}, TOUCH ? 'Salir' : 'Salir (Esc)'));
+    if (exitHandler) exit.style.display = 'none'; // en la partida ya está el botón «Salir» junto al contador
     const root = el('div.walk-ui' + (TOUCH ? '.touch' : ''), { 'aria-label': 'Controles para recorrer el campo' }, exit, hint);
     let movePad = null, aimPad = null;
     if (TOUCH) {
@@ -60,7 +69,7 @@ export function initWalk({ scene, home, button, onStart }) {
       const rotate = el('div.walk-rotate', { role: 'status' },
         el('span.walk-phone', { 'aria-hidden': 'true' }),
         el('p', {}, 'Girá el celular para recorrer el campo'),
-        el('button.btn.small', { type: 'button', onclick: () => walk.stop() }, 'Salir'));
+        el('button.btn.small', { type: 'button', onclick: requestExit }, 'Salir'));
       root.append(movePad, aimPad, rotate);
       bindMovePad(movePad);
       bindAimPad(aimPad);
@@ -94,7 +103,8 @@ export function initWalk({ scene, home, button, onStart }) {
     } else {
       document.addEventListener('pointerlockchange', onLock);
       document.addEventListener('mousemove', onMouse);
-      Promise.resolve(canvas.requestPointerLock?.()).catch(() => { /* se gira con las flechas */ });
+      canvas.addEventListener('click', relock);
+      relock();
     }
     last = performance.now();
     raf = requestAnimationFrame(loop);
@@ -117,6 +127,7 @@ export function initWalk({ scene, home, button, onStart }) {
     removeEventListener('orientationchange', orient);
     document.removeEventListener('pointerlockchange', onLock);
     document.removeEventListener('mousemove', onMouse);
+    canvas.removeEventListener('click', relock);
     hadLock = false;
     if (document.pointerLockElement) document.exitPointerLock?.();
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
@@ -137,9 +148,14 @@ export function initWalk({ scene, home, button, onStart }) {
   }
 
   /* ---------- PC: teclado y ratón ---------- */
+  /** Captura el ratón para apuntar (también con un clic en el campo, si se había soltado) */
+  function relock() {
+    if (TOUCH || !ui || document.pointerLockElement === canvas) return;
+    Promise.resolve(canvas.requestPointerLock?.()).catch(() => { /* se gira con las flechas */ });
+  }
   function onLock() {
     if (document.pointerLockElement === canvas) hadLock = true;
-    else if (hadLock && walk.active) { hadLock = false; walk.stop(); } // Esc con el ratón capturado: salir
+    else if (hadLock && walk.active) { hadLock = false; requestExit(); } // Esc con el ratón capturado: salir
   }
   function onMouse(e) {
     if (document.pointerLockElement === canvas) walk.look(-e.movementX * MOUSE_SENS, -e.movementY * MOUSE_SENS);
@@ -153,7 +169,7 @@ export function initWalk({ scene, home, button, onStart }) {
       e.preventDefault();
       if (down) keys.add(k); else keys.delete(k);
     }
-    if (down && k === 'escape') { walk.stop(); return; }
+    if (down && k === 'escape') { requestExit(); return; }
     if (down && k === ' ' && !e.repeat) walk.fire();
     if (!state.move) walk.setMove((keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0), (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0));
   }
@@ -272,6 +288,12 @@ export function initWalk({ scene, home, button, onStart }) {
       };
       go();
     },
+    /** Durante la partida, «Salir» y Esc llaman a fn (que pregunta antes de terminar el juego); null = salen directo */
+    setExitHandler(fn) {
+      exitHandler = fn;
+    },
+    /** Vuelve a capturar el ratón (al seguir jugando después del cartel de salir) */
+    relock,
     /** Termina la partida: se sale del recorrido y el botón desaparece */
     end() {
       beginToken++;

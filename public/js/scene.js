@@ -1874,6 +1874,56 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     }
   }
 
+  /* ----- tarimas de madera paradas (como en la cancha real): sueltas o de a dos en «L» -----
+     Una sola tarima armada una vez y repetida con InstancedMesh (una llamada de dibujo para todas), con la
+     misma madera que la caja de palés. Lugares fijos (sin números al azar: el resto del campo no se mueve). */
+  {
+    const PW = 1.2, PH = 1.0, PT = 0.144; // ancho, alto y espesor
+    const parts = [];
+    const board = (w, h, d, x, y, z) => parts.push(new THREE.BoxGeometry(w, h, d).translate(x, y, z));
+    for (let i = 0; i < 7; i++) board(PW, 0.1, 0.022, 0, 0.05 + i * 0.15, PT / 2 - 0.011); // tablas de adelante
+    for (const y of [0.05, 0.5, 0.95]) board(PW, 0.1, 0.022, 0, y, -PT / 2 + 0.011); // tablas de atrás
+    for (const x of [-0.55, 0, 0.55]) board(0.1, PH, 0.1, x, PH / 2, 0); // tacos del medio
+    const palletGeo = mergeGeometries(parts);
+    parts.forEach((g) => g.dispose());
+    // [x, z, ladoDeLaL] (0 = suelta; ±1 = con otra tarima en ángulo recto en ese extremo)
+    const SPOTS = [
+      [-6, -5, 0], [6.5, -4.5, 1], [-9.5, -10, 0], [4.5, -13, 0], [-13, -13.5, -1], [13, -15, 0],
+      [-1, -16, 0], [7, -21, -1], [-8.5, -15.5, 0], [11, -19, 0], [3.5, -24, 1],
+    ];
+    const placed = [];
+    const red = BASES.red, blue = BASES.blue;
+    SPOTS.forEach(([x, z, side], i) => {
+      // de frente a las dos banderas a la vez: sirve de cobertura para los dos equipos
+      const ax = x - blue.x, az = z - blue.z, al = Math.hypot(ax, az);
+      const bx = red.x - x, bz = red.z - z, bl = Math.hypot(bx, bz);
+      const rot = Math.atan2(ax / al + bx / bl, az / al + bz / bl) + ((i * 0.37) % 0.2) - 0.1;
+      placed.push({ x, z, rot });
+      colliders.push(...boxColliders(x, z, PW / 2, PT / 2, rot, 0.4));
+      drumSpots.push({ x, z, gap: 0.85 }); // los jugadores de la computadora también se agachan detrás
+      if (side) {
+        // la segunda tarima, en ángulo recto en un extremo y hacia el lado azul
+        const c = Math.cos(rot), s = Math.sin(rot);
+        const lx = side * (PW / 2 + PT / 2), lz = -PW / 2 + PT / 2;
+        const x2 = x + lx * c + lz * s, z2 = z - lx * s + lz * c, rot2 = rot + Math.PI / 2;
+        placed.push({ x: x2, z: z2, rot: rot2 });
+        colliders.push(...boxColliders(x2, z2, PW / 2, PT / 2, rot2, 0.4));
+      }
+    });
+    const pallets = new THREE.InstancedMesh(palletGeo, woodMat, placed.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1);
+    const tint = new THREE.Color();
+    placed.forEach((p, i) => {
+      e.set(0, p.rot, ((i % 3) - 1) * 0.02); // apenas torcidas, como apoyadas a mano
+      m.compose(new THREE.Vector3(p.x, 0, p.z), q.setFromEuler(e), one);
+      pallets.setMatrixAt(i, m);
+      const k = 0.82 + ((i * 0.29) % 0.3); // unas más gastadas que otras
+      pallets.setColorAt(i, tint.setRGB(k, k * 0.97, k * 0.93));
+    });
+    pallets.castShadow = pallets.receiveShadow = true;
+    scene.add(solid(pallets));
+  }
+
   /* ----- empalizada vikinga ----- */
   {
     const pts = [];
@@ -1932,7 +1982,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   /* ----- juego en equipo (2 contra 2): los jugadores que maneja la computadora (squad.js) ----- */
   // active: hay partida; playerOut: te eliminaron (no disparás hasta volver a tu bandera); safe: segundos sin que te
   // puedan pegar al volver; outT: segundos eliminado (sin caminar por el campo, volvés solo a los 8 s)
-  const team = { active: false, playerOut: false, safe: 0, outT: 0 };
+  const team = { active: false, playerOut: false, safe: 0, outT: 0, paused: false };
   const teamApi = { onEvent: null }; // la partida (team.js) se entera de las bajas
   const squad = createSquad({
     scene,
@@ -3085,7 +3135,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     if (linkKind) placeLinkTip();
     atmosphere.update(t);
     runner.update(dt);
-    if (team.active) {
+    if (team.active && !team.paused) {
       team.safe = Math.max(0, team.safe - dt);
       if (team.playerOut) {
         team.outT += dt;
@@ -3093,7 +3143,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         if (WALK.active ? Math.hypot(WALK.x - BASES.red.x, WALK.z - BASES.red.z) < BASE_REACH : team.outT > 8) playerBack();
       }
     }
-    squad.update(dt, !team.playerOut && team.safe <= 0 && !playerInZone() && mode === 'home' && !tween);
+    // en pausa (el cartel de «¿Deseas salir del juego?» abierto) los jugadores de la computadora quedan quietos
+    squad.update(team.paused ? 0 : dt, !team.paused && !team.playerOut && team.safe <= 0 && !playerInZone() && mode === 'home' && !tween);
     const kick = gunRecoil.userData.kick || 0;
     gunRecoil.position.z = -kick * 0.045;
     gunRecoil.rotation.x = -kick * 0.12;
@@ -3262,7 +3313,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     /** Juego en equipo (2 contra 2): arranca y termina a los jugadores de la computadora; onEvent avisa las bajas */
     team: Object.assign(teamApi, {
       async start() {
-        Object.assign(team, { playerOut: false, safe: 0, outT: 0 });
+        Object.assign(team, { playerOut: false, safe: 0, outT: 0, paused: false });
         runner.setEnabled(false);
         await squad.start();
         team.active = true;
@@ -3271,9 +3322,13 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       },
       stop() {
         squad.stop();
-        Object.assign(team, { active: false, playerOut: false, safe: 0 });
+        Object.assign(team, { active: false, playerOut: false, safe: 0, paused: false });
         links.setQuiet(false);
         runner.setEnabled(true);
+      },
+      /** Pausa: los jugadores de la computadora se quedan quietos y no tiran */
+      setPaused(on) {
+        team.paused = !!on;
       },
       /** Hacia dónde está tu bandera (para el aviso mientras estás eliminado): metros y ángulo respecto
           de hacia donde mirás (0 = adelante, positivo = a la derecha) */

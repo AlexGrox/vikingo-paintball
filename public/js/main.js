@@ -298,16 +298,18 @@ async function start() {
   if (!shownKey) trackPage('/', document.title); // visita a la portada
 
   // juego «Jugar en equipo» (2 contra 2); reemplaza al botón del voucher (voucher.js queda sin usar)
-  initTeam({
+  const teamGame = initTeam({
     getScene: () => scene,
     navigate,
     onStart: () => {
       dismissWelcome();
       hint.classList.add('gone');
+      walkMode?.setExitHandler(() => teamGame.requestExit()); // «Salir» y Esc preguntan si querés dejar el juego
       walkMode?.begin(); // durante la partida se camina por el campo
       startMusic(); // y suena el tema de Vikingo (no antes: la página abre en silencio)
     },
-    onEnd: () => { walkMode?.end(); endMusic(); }, // termina el recorrido y la música
+    onEnd: () => { walkMode?.setExitHandler(null); walkMode?.end(); endMusic(); }, // termina el recorrido y la música
+    onResume: () => walkMode?.relock(), // seguir jugando después del cartel de salir
   });
 
   // resumen de disparos de la visita: un solo evento al salir o cambiar de pestaña (no uno por disparo)
