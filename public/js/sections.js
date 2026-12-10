@@ -93,7 +93,9 @@ export function renderSection(key, { keepScroll = false } = {}) {
   } else if (!sec.subtitle) sub.remove();
 
   /* ----- bloques ----- */
-  const content = el('div.content');
+  const content = el('div.content' + (editing ? '' : '.has-close'));
+  // cerrar (arriba a la derecha de la ventana): vuelve al campo, como «Volver al campo» del encabezado
+  if (!editing) content.append(el('a.content-close', { href: '/', 'aria-label': 'Cerrar y volver al campo', title: 'Cerrar' }, icon('close', 22)));
   const blocks = sec.blocks;
   if (editing) content.append(inserter(blocks, 0, changed, rerender));
   blocks.forEach((b, i) => {

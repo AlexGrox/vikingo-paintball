@@ -32,8 +32,12 @@ const CLIPS = {
   turnL: { name: 'vuelta180_izq', body: true }, // gira hacia su izquierda
   arm: { name: 'baja', arm: true }, // solo el brazo derecho, quieto en alto
   crouch: { name: 'agachado', cycle: 63 / 30 }, // arrodillado apuntando (detrás de un tacho)
+  jump: { name: 'saltar' }, // en el aire con las piernas recogidas (0–0,07 s), las estira, toca el piso (0,3 s) y amortigua
 };
-const CROUCH_OFFSET = 0.56; // en «agachado» el cañón apunta 32° a la izquierda de hacia donde mira el cuerpo
+/** Tiempos de «saltar» (s): arriba con las piernas recogidas, empieza a estirarlas, toca el piso, termina de amortiguar */
+export const JUMP_CLIP = { top: 0.07, fall: 0.07, land: 0.3, end: 0.667 };
+const CROUCH_OFFSET = 0.56;
+const JUMP_TURN = 0.8; // en «saltar» todo el cuerpo está girado 46° a su derecha: se lo endereza (como al correr) // en «agachado» el cañón apunta 32° a la izquierda de hacia donde mira el cuerpo
 const CROUCH_TIME = 0.4; // segundos para agacharse o levantarse
 // eliminado (segundos desde el impacto): frena, sostiene la mano arriba, gira y camina
 const OUT_RAISE = 0.35; // pasa de la carrera a la baja
@@ -210,21 +214,23 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
     act[k] = ac;
   }
   const spine = SPINE.map((n) => model.getObjectByName(n)).filter(Boolean);
+  const hips = model.getObjectByName('mixamorigHips');
 
   let phase = 0, walkPhase = 0; // 0..1 del ciclo de dos pasos (corriendo / caminando)
   let aimW = 0, aimOn = false, aimYaw = 0, aimYawTarget = 0;
   let out = false, outT = 0, turnDir = -1;
   let crouchOn = false, crouchW = 0, crouchT = 0;
+  let jumpW = 0, jumpT = 0; // salto: lo maneja quien lo usa (peso y tiempo del clip, cuadro a cuadro)
   const ws = new THREE.Vector3(), pq = new THREE.Quaternion(), axis = new THREE.Vector3(), tq = new THREE.Quaternion();
   const UP = new THREE.Vector3(0, 1, 0);
 
   /** Gira la columna alrededor de la vertical del mundo (repartido entre las vértebras) */
-  function twist(yaw) {
+  function twist(yaw, bones = spine) {
     if (Math.abs(yaw) < 1e-4) return;
-    for (const bn of spine) {
+    for (const bn of bones) {
       bn.parent.getWorldQuaternion(pq).invert();
       axis.copy(UP).applyQuaternion(pq);
-      bn.quaternion.premultiply(tq.setFromAxisAngle(axis, yaw / spine.length));
+      bn.quaternion.premultiply(tq.setFromAxisAngle(axis, yaw / bones.length));
       bn.updateMatrixWorld(true);
     }
   }
@@ -244,7 +250,7 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
     aimW = THREE.MathUtils.clamp(aimW + (aimOn && !out ? 1 : -1) * dt * 4, 0, 1); // ~0,25 s para apuntar
     aimYaw += (aimYawTarget - aimYaw) * Math.min(1, dt * 10);
     crouchW = THREE.MathUtils.clamp(crouchW + (crouchOn && !out ? 1 : -1) * (dt / CROUCH_TIME), 0, 1);
-    const w = smooth(aimW), k = scaleNow(), cw = smooth(crouchW);
+    const w = smooth(aimW), k = scaleNow(), cw = smooth(crouchW), jw = out || !act.jump ? 0 : jumpW;
     for (const key in act) act[key].setEffectiveWeight(0); // cada cuadro arranca sin mezcla: abajo se pone lo que suena
     // carrera (también mientras frena al quedar eliminado)
     const bw = out ? smooth(Math.min(1, outT / OUT_RAISE)) : 0;
@@ -252,13 +258,14 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
       const stride = THREE.MathUtils.lerp(CLIPS.run.stride, CLIPS.shoot.stride, w) * k;
       if (stand != null && speed < 0.05) phase = (phase + (((stand - phase + 1.5) % 1) - 0.5) * Math.min(1, dt * 5) + 1) % 1;
       else phase = (phase + (dt * Math.max(0, speed)) / stride) % 1;
-      set('run', (1 - bw) * (1 - cw) * (1 - w), phase * CLIPS.run.cycle);
-      set('shoot', (1 - bw) * (1 - cw) * w, phase * CLIPS.shoot.cycle);
+      set('run', (1 - bw) * (1 - cw) * (1 - w) * (1 - jw), phase * CLIPS.run.cycle);
+      set('shoot', (1 - bw) * (1 - cw) * w * (1 - jw), phase * CLIPS.shoot.cycle);
       // agachado detrás de un tacho (apuntando con el torso)
       if (cw > 0) {
         crouchT = (crouchT + dt) % CLIPS.crouch.cycle;
-        set('crouch', (1 - bw) * cw, crouchT);
+        set('crouch', (1 - bw) * cw * (1 - jw), crouchT);
       }
+      if (jw > 0) set('jump', (1 - bw) * jw, jumpT);
     }
     if (out) {
       const turn = turnDir > 0 ? 'turnL' : 'turnR';
@@ -278,7 +285,8 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
     mixer.update(0);
     root.updateMatrixWorld(true);
     // el torso gira hacia el blanco; agachado, además corrige el desvío del cañón de esa pose (sin blanco, mira al frente)
-    twist((aimYaw * w - AIM_OFFSET * w * (1 - cw) - CROUCH_OFFSET * cw) * (1 - bw));
+    if (jw > 0 && hips) twist(JUMP_TURN * jw * (1 - bw), [hips]);
+    twist((aimYaw * w - AIM_OFFSET * w * (1 - cw) - CROUCH_OFFSET * cw) * (1 - jw) * (1 - bw));
   }
 
   return {
@@ -291,6 +299,8 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
     setOut(on, dir = -1) { out = on; outT = 0; turnDir = dir; walkPhase = 0; if (on) crouchOn = false; },
     /** Agacharse (detrás de un tacho) o levantarse; tarda CROUCH_TIME */
     crouch(on) { if (on && !crouchOn) crouchT = Math.random() * CLIPS.crouch.cycle; crouchOn = !!on; },
+    /** Salto: tiempo del clip «saltar» y cuánto se mezcla (0 = nada); se llama en cada cuadro antes de update */
+    jump(time, weight) { jumpT = time; jumpW = weight; },
     /** 0 parado … 1 agachado */
     get crouched() { return smooth(crouchW); },
     /** Tiempos del eliminado (segundos desde el impacto): deja de avanzar, termina de girar */

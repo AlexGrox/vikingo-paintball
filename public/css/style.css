@@ -477,7 +477,9 @@ body.in-section #team-status { display: none; }
 .voucher-intro .cuenta-box p { font-size: 15.5px; margin: 0 0 .4em; }
 .voucher-intro .cuenta-box .form-note { font-size: 13px; margin: 4px 0 0; }
 .voucher-intro .cuenta-box .voucher-err:empty { display: none; }
-.cuenta-alt { text-align: right; font-size: 14px; color: var(--muted); }
+.cuenta-alt { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; font-size: 14px; color: var(--muted); }
+.cuenta-alt .cuenta-perfil { margin-left: 6px; color: var(--accent); text-decoration: none; }
+.cuenta-alt .cuenta-perfil:hover { color: var(--accent); }
 .cuenta-alt a { color: var(--muted); }
 .cuenta-alt a:hover { color: var(--text); }
 .link-btn { background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font: inherit; font-size: 14px; }
@@ -637,6 +639,16 @@ body.in-section #home, body.in-section #scene { cursor: default; }
   backdrop-filter: blur(14px) saturate(1.15); -webkit-backdrop-filter: blur(14px) saturate(1.15);
   box-shadow: 0 30px 80px rgba(0,0,0,.35);
 }
+/* la X de cerrar tiene su franja arriba (no se encima con títulos, tablas ni fotos) */
+.content { position: relative; }
+.content.has-close { padding-top: 58px; }
+.content-close {
+  position: absolute; top: 10px; right: 10px; z-index: 3; width: 40px; height: 40px; border-radius: 50%;
+  display: grid; place-items: center; color: var(--text); background: rgba(0, 0, 0, .35); border: 1px solid var(--line-strong);
+  transition: color .15s, border-color .15s, background .15s;
+}
+.content-close:hover, .content-close:focus-visible { color: var(--accent); border-color: var(--accent); background: rgba(0, 0, 0, .55); }
+.content-close svg { stroke-width: 2.4; }
 .block { position: relative; margin: 0 0 40px; }
 .content > .block:last-child { margin-bottom: 30px; }
 .card, .table-wrap, .form-card { background: rgba(33, 24, 16, 0.78); }

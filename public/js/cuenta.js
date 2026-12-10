@@ -131,10 +131,10 @@ export function accountPanel(onChange = () => {}, { onEditAvatar = null } = {}) 
         el('p.help', {}, 'Puntos: 100 por cada baja tuya, 300 si gana tu equipo (100 si empatan) y −50 cada vez que te eliminan.'),
         el('p.cuenta-alt', {},
           onEditAvatar ? el('button.link-btn', { type: 'button', onclick: () => onEditAvatar() }, own && p.avatar ? '🎨 Cambiar mi soldado' : '🎨 Armá tu soldado') : null,
-          onEditAvatar ? el('span', { 'aria-hidden': 'true' }, ' · ') : null,
-          el('a', { href: '/perfil/' }, 'Mi perfil'),
-          el('span', { 'aria-hidden': 'true' }, ' · '),
-          leave)
+          onEditAvatar ? el('span', { 'aria-hidden': 'true' }, '·') : null,
+          leave,
+          // a la vista: un botón (no un enlace más)
+          el('a.btn.secondary.small.cuenta-perfil', { href: '/perfil/' }, '👤 Mi perfil'))
       );
       return;
     }

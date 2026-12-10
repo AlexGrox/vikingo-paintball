@@ -11,7 +11,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { toCreasedNormals, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
-import { playShot, playSplat, playWood } from './audio.js';
+import { playShot, playSplat, playWood, playBallDrop } from './audio.js';
 import { createAtmosphere, installCloudShadows, cloudUniforms, cloudOccludes } from './atmosphere.js';
 import { mediaUrl } from './media.js';
 import { createDrum, DRUM_HEIGHT, createWoodBarrel, cardboardMaterial, thatchMaterial } from './props.js';
@@ -19,7 +19,7 @@ import { createRunner, PAINT as RUNNER_PAINT } from './runners.js';
 import { createSquad, BASES, BASE_REACH, inBaseZone } from './squad.js';
 import { buildHopper } from './hopper.js';
 import { dressFirstPerson, dressAvatar } from './avatar.js';
-import { loadSoldier } from './soldier.js';
+import { loadSoldier, JUMP_CLIP } from './soldier.js';
 import { createLinks3D } from './links3d.js';
 import { screenSplat, preloadScreenSplats, floatMessage } from './screen-splats.js';
 
@@ -30,6 +30,7 @@ const BURST_GAP = 120; // ms entre bolita y bolita de la ráfaga (unas 8 por seg
 // juego en equipo: bolitas por partida; se recargan solas parado frente al mostrador de la Tienda, bajo el toldo
 const AMMO_MAX = 100;
 const AMMO_REFILL = 50; // bolitas por segundo mientras recargás
+const AMMO_LOW = 15; // con las 100 llenas no se puede volver a recargar hasta que queden estas o menos
 const SHOP_REACH = 1.1; // metros por delante del mostrador (además de lo que ocupa el cuerpo del jugador)
 const MAX_SPLATS = 90;
 const SPLAT_HOLD = 4; // segundos que la mancha se ve nítida
@@ -2307,7 +2308,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   /* ----- juego en equipo (2 contra 2): los jugadores que maneja la computadora (squad.js) ----- */
   // active: hay partida; playerOut: te eliminaron (no disparás hasta volver a tu bandera); safe: segundos sin que te
   // puedan pegar al volver; outT: segundos eliminado (sin caminar por el campo, volvés solo a los 8 s)
-  const team = { active: false, playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false };
+  const team = { active: false, playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false, locked: true, atShop: false };
   // dónde se recarga: solo parado frente al mostrador del puesto de la Tienda, bajo el toldo (en coordenadas del puesto:
   // a lo ancho del mostrador y hasta SHOP_REACH m por delante de él; atrás y a los costados no)
   const SHOP = (() => {
@@ -2367,7 +2368,10 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   Object.defineProperty(teamApi, 'inZone', { get: () => !team.playerOut && playerInZone() });
   Object.defineProperty(teamApi, 'ammo', { get: () => Math.floor(team.ammo) });
   Object.defineProperty(teamApi, 'refilling', { get: () => team.refilling });
+  /** Frente al mostrador pero sin poder recargar todavía (tiene más de AMMO_LOW después de llenar las 100) */
+  Object.defineProperty(teamApi, 'refillWait', { get: () => team.atShop && team.locked && team.ammo < AMMO_MAX });
   teamApi.ammoMax = AMMO_MAX;
+  teamApi.ammoLow = AMMO_LOW;
   if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__vpSquad = squad; // pruebas automáticas en el PC
 
   /* ----- caja de palés en primer plano (como en la foto) ----- */
@@ -3104,6 +3108,42 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const COVER_NEAR = 1.8; // a esta distancia de un tacho o una tarima se ofrece agacharse (celular)
   // cámara de la vista de atrás: por encima del hombro derecho, mirando hacia donde apunta la mira
   const TP = { back: 2.6, side: 0.55, up: 0.28, head: 1.6, headLow: 1.0, minDist: 0.5 };
+  /* Salto (barra espaciadora): sube y baja ~30 cm en JUMP_AIR segundos, siguiendo la dirección en la que venías;
+     al caer amortigua (el clip «saltar»: arriba con las piernas recogidas, las estira, toca el piso y flexiona) */
+  const JUMP_AIR = 0.5;
+  const JUMP_G = 9.8;
+  const JUMP_V0 = (JUMP_G * JUMP_AIR) / 2;
+  const JUMP_LAND = JUMP_CLIP.end - JUMP_CLIP.land; // amortiguar en el piso
+  const JUMP_STRETCH = JUMP_CLIP.land - JUMP_CLIP.fall; // estirar las piernas antes de tocar el piso
+  const JUMP = { t: -1, y: 0, dip: 0, clip: 0, w: 0 };
+  function startJump() {
+    if (!WALK.active || team.playerOut || JUMP.t >= 0) return false;
+    VIEW.crouch = VIEW.crouchHold = false; // agachado: se para y salta
+    JUMP.t = 0;
+    return true;
+  }
+  /** Avanza el salto: altura, hundida de la cámara al caer y cuadro del clip */
+  function updateJump(dt) {
+    if (JUMP.t < 0) return;
+    if (team.playerOut) { JUMP.t = -1; JUMP.y = JUMP.dip = JUMP.w = 0; return; }
+    const t = (JUMP.t += dt);
+    const up = JUMP_AIR - JUMP_STRETCH; // hasta acá arriba con las piernas recogidas
+    if (t < JUMP_AIR) {
+      JUMP.y = JUMP_V0 * t - (JUMP_G * t * t) / 2;
+      JUMP.dip = 0;
+      JUMP.clip = t < up ? (t / up) * JUMP_CLIP.top : JUMP_CLIP.fall + ((t - up) / JUMP_STRETCH) * (JUMP_CLIP.land - JUMP_CLIP.fall);
+      JUMP.w = Math.min(1, t / 0.12);
+    } else if (t < JUMP_AIR + JUMP_LAND) {
+      const tl = t - JUMP_AIR;
+      JUMP.y = 0;
+      JUMP.dip = Math.sin((Math.PI * tl) / JUMP_LAND) * 0.15;
+      JUMP.clip = JUMP_CLIP.land + tl;
+      JUMP.w = Math.min(1, (JUMP_LAND - tl) / 0.12);
+    } else {
+      JUMP.t = -1;
+      JUMP.y = JUMP.dip = JUMP.w = 0;
+    }
+  }
   const tpHead = new THREE.Vector3(), tpDir = new THREE.Vector3(), tpRay = new THREE.Raycaster();
   /** Tu soldado (con los colores de Mi perfil) para la vista de atrás */
   const me = { s: null, holder: null, loading: null, heading: Math.PI, outT: -1, turned: false, shotAt: -1e9 };
@@ -3131,9 +3171,10 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   function playerBody() {
     if (tpOn()) {
       const g = terrainHeight(WALK.x, WALK.z), k = VIEW.crouchK;
-      body.a.set(WALK.x, g + 0.4, WALK.z);
-      body.b.set(WALK.x, g + 1.45 - 0.75 * k, WALK.z);
-      body.aim.set(WALK.x, g + 1.15 - 0.55 * k, WALK.z);
+      const j = JUMP.y - JUMP.dip;
+      body.a.set(WALK.x, g + 0.4 + j, WALK.z);
+      body.b.set(WALK.x, g + 1.45 - 0.75 * k + j, WALK.z);
+      body.aim.set(WALK.x, g + 1.15 - 0.55 * k + j, WALK.z);
       body.r = 0.3;
     } else {
       body.a.copy(camera.position).y -= 0.15;
@@ -3193,7 +3234,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       aiming = speed < 0.6 || VIEW.crouch || back || performance.now() - me.shotAt < AIM_HOLD * 1000;
       pace = Math.min(speed, s.paceOf(aiming ? 'shoot' : 'run') * PACE_MAX);
     }
-    me.holder.position.set(WALK.x, g - 0.03, WALK.z);
+    me.holder.position.set(WALK.x, g - 0.03 + JUMP.y, WALK.z);
+    s.jump(JUMP.clip, team.playerOut ? 0 : JUMP.w);
     me.holder.rotation.y = me.heading;
     me.holder.updateMatrixWorld(true);
     if (!team.playerOut) s.aimAt(aimPoint, aiming);
@@ -3238,9 +3280,13 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     VIEW.crouchK += ((VIEW.crouch ? 1 : 0) - VIEW.crouchK) * Math.min(1, dt * 9);
     const go = VIEW.crouch ? 0 : WALK_SPEED;
     const sy = Math.sin(WALK.yaw), cy = Math.cos(WALK.yaw);
-    // adelante = (-sen, -cos); derecha = (cos, -sen)
-    WALK.vx += ((-sy * WALK.my + cy * WALK.mx) * go - WALK.vx) * k;
-    WALK.vz += ((-cy * WALK.my - sy * WALK.mx) * go - WALK.vz) * k;
+    updateJump(dt);
+    // en el aire sigue en la dirección y a la velocidad con que saltó
+    if (!(JUMP.t >= 0 && JUMP.t < JUMP_AIR)) {
+      // adelante = (-sen, -cos); derecha = (cos, -sen)
+      WALK.vx += ((-sy * WALK.my + cy * WALK.mx) * go - WALK.vx) * k;
+      WALK.vz += ((-cy * WALK.my - sy * WALK.mx) * go - WALK.vz) * k;
+    }
     const [x, z] = resolveWalk(WALK.x + WALK.vx * dt, WALK.z + WALK.vz * dt);
     const speed = Math.hypot(x - WALK.x, z - WALK.z) / Math.max(dt, 1e-3);
     WALK.x = x;
@@ -3250,13 +3296,14 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const g = terrainHeight(x, z);
     camera.quaternion.setFromEuler(walkEuler.set(WALK.pitch, WALK.yaw, 0, 'YXZ'));
     if (VIEW.mode !== 'tp') {
-      camera.position.set(x, HOME_POS.y + g - CROUCH_DROP * VIEW.crouchK + Math.sin(WALK.bob) * 0.028 * Math.min(1, speed / 2), z);
+      const bob = JUMP.t >= 0 ? 0 : Math.sin(WALK.bob) * 0.028 * Math.min(1, speed / 2);
+      camera.position.set(x, HOME_POS.y + g - CROUCH_DROP * VIEW.crouchK + JUMP.y - JUMP.dip + bob, z);
       VIEW.camDist = 0;
       return;
     }
     // desde atrás: por encima del hombro derecho; si algo se mete en el medio, la cámara se acerca
     loadMe();
-    tpHead.set(x, g + TP.head - (TP.head - TP.headLow) * VIEW.crouchK, z);
+    tpHead.set(x, g + TP.head - (TP.head - TP.headLow) * VIEW.crouchK + JUMP.y * 0.7, z);
     const from = tmpV.set(1, 0, 0).applyQuaternion(camera.quaternion).multiplyScalar(TP.side).add(tpHead);
     tpDir.set(0, 0, 1).applyQuaternion(camera.quaternion).multiplyScalar(TP.back).add(new THREE.Vector3(0, TP.up, 0));
     let len = tpDir.length();
@@ -3279,6 +3326,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     WALK.pitch = HOME_PITCH;
     VIEW.crouch = VIEW.crouchHold = false;
     VIEW.crouchK = 0;
+    JUMP.t = -1;
+    JUMP.y = JUMP.dip = JUMP.w = 0;
     me.heading = Math.PI;
     if (VIEW.mode === 'tp') loadMe();
     pointer.set(0, 0);
@@ -3314,6 +3363,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     /** Agacharse o levantarse (Ctrl o C en la PC; botón al lado de un tacho o una tarima en el celular) */
     crouch: setCrouch,
     toggleCrouch: () => setCrouch(!VIEW.crouch),
+    /** Saltar (barra espaciadora en la PC) en la dirección en la que venías */
+    jump: startJump,
     nearCover,
     setView,
     toggleView: () => setView(VIEW.mode === 'tp' ? 'fp' : 'tp'),
@@ -3748,12 +3799,19 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       }
       // frente al mostrador de la Tienda las bolitas se recargan solas (de a poco: se ve subir el termómetro)
       const atShop = WALK.active && !team.playerOut && SHOP.has(WALK.x, WALK.z);
-      if (atShop && team.ammo < AMMO_MAX) {
+      team.atShop = atShop;
+      // después de llenar las 100, se habilita de nuevo recién con AMMO_LOW o menos
+      if (team.locked && team.ammo <= AMMO_LOW) { team.locked = false; teamApi.onEvent?.('refill-open'); }
+      if (atShop && !team.locked && team.ammo < AMMO_MAX) {
         const before = Math.floor(team.ammo);
         if (!team.refilling) { team.refilling = true; teamApi.onEvent?.('refill-start'); }
         team.ammo = Math.min(AMMO_MAX, team.ammo + AMMO_REFILL * dt);
-        if (Math.floor(team.ammo) !== before) teamApi.onEvent?.('ammo', { left: Math.floor(team.ammo) });
-        if (team.ammo >= AMMO_MAX) { team.refilling = false; teamApi.onEvent?.('reloaded'); }
+        if (Math.floor(team.ammo) !== before) {
+          teamApi.onEvent?.('ammo', { left: Math.floor(team.ammo) });
+          // bolitas cayendo en el tarro (una por cada bolita que entra)
+          for (let n = Math.floor(team.ammo) - before; n > 0; n--) playBallDrop(team.ammo / AMMO_MAX);
+        }
+        if (team.ammo >= AMMO_MAX) { team.refilling = false; team.locked = true; teamApi.onEvent?.('reloaded'); }
       } else if (team.refilling) {
         team.refilling = false;
         teamApi.onEvent?.('refill-stop');
@@ -3935,7 +3993,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     /** Juego en equipo (2 contra 2): arranca y termina a los jugadores de la computadora; onEvent avisa las bajas */
     team: Object.assign(teamApi, {
       async start() {
-        Object.assign(team, { playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false });
+        Object.assign(team, { playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false, locked: true, atShop: false });
         runner.setEnabled(false);
         await squad.start();
         team.active = true;

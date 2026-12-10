@@ -3,7 +3,7 @@
    - Celular: pantalla horizontal (se intenta girar sola; si no, se pide girar el celular) con
      dos círculos: el izquierdo mueve al jugador (adelante, atrás y de costado) y el derecho
      mueve la mira: deslizar apunta, tocar dispara y dejar el dedo quieto dispara en ráfaga.
-   - PC: W A S D (o la mira con el ratón) para moverse y apuntar, clic o espacio para disparar,
+   - PC: W A S D (o la mira con el ratón) para moverse y apuntar, clic para disparar, espacio para saltar,
      flechas para girar, Ctrl o C para agacharse, V para cambiar la vista y Esc para salir.
    - Vista: en primera persona o desde atrás de tu soldado (botón arriba a la izquierda; se recuerda).
    - Agacharse: en el celular aparece el botón «Agacharse» al lado de un tacho o una tarima; en la PC, Ctrl o C
@@ -58,7 +58,7 @@ export function initWalk({ scene, home, button, onStart }) {
   function buildUi() {
     const hint = el('p.walk-hint', { role: 'status' }, TOUCH
       ? 'Izquierda: moverte · Derecha: apuntá y tocá para disparar'
-      : 'W A S D: moverte · Mouse: apuntar · Clic: disparar · Ctrl: agacharte · V: vista · Esc: salir');
+      : 'W A S D: moverte · Mouse: apuntar · Clic: disparar · Espacio: saltar · Ctrl: agacharte · V: vista · Esc: salir');
     const exit = el('button.walk-exit', { type: 'button', 'aria-label': 'Salir del recorrido', onclick: requestExit }, icon('close', 18), el('span', {}, TOUCH ? 'Salir' : 'Salir (Esc)'));
     if (exitHandler) exit.style.display = 'none'; // en la partida ya está el botón «Salir» junto al contador
     const view = el('button.walk-view', { type: 'button', onclick: () => { walk.toggleView(); drawView(); view.blur(); } });
@@ -125,6 +125,7 @@ export function initWalk({ scene, home, button, onStart }) {
     addEventListener('keydown', onKey);
     addEventListener('keyup', onKey);
     addEventListener('blur', releaseAll);
+    addEventListener('beforeunload', confirmLeave);
     button.blur(); // que la barra espaciadora no vuelva a activar el botón
     if (TOUCH) {
       // pantalla completa y horizontal (en iPhone no existe: se pide girar el celular)
@@ -158,6 +159,7 @@ export function initWalk({ scene, home, button, onStart }) {
     removeEventListener('keydown', onKey);
     removeEventListener('keyup', onKey);
     removeEventListener('blur', releaseAll);
+    removeEventListener('beforeunload', confirmLeave);
     removeEventListener('resize', orient);
     removeEventListener('orientationchange', orient);
     document.removeEventListener('pointerlockchange', onLock);
@@ -195,20 +197,29 @@ export function initWalk({ scene, home, button, onStart }) {
   function onMouse(e) {
     if (document.pointerLockElement === canvas) walk.look(-e.movementX * MOUSE_SENS, -e.movementY * MOUSE_SENS);
   }
+  /** Jugando, si se cierra la pestaña sin querer (Ctrl+W), el navegador pregunta antes de salir */
+  function confirmLeave(e) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
   function onKey(e) {
     // con una ventana abierta (voucher, avisos…) o escribiendo en un campo, el teclado no mueve al jugador
     if (!walk.active || (e.target && (/^(input|textarea|select)$/i.test(e.target.tagName) || e.target.closest?.('.modal, [role="dialog"]')))) return;
     const k = e.key.toLowerCase();
     const down = e.type === 'keydown';
+    // con Ctrl apretado (agacharse) y las teclas de moverte, los atajos del navegador no se disparan
+    // (Ctrl+D favoritos, Ctrl+S, Ctrl+P…); Ctrl+W y Ctrl+T no se pueden bloquear: para eso está confirmLeave
+    const combo = (e.ctrlKey || e.metaKey) && k !== 'control' && k !== 'meta';
+    if (combo) e.preventDefault();
     if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
       e.preventDefault();
       if (down) keys.add(k); else keys.delete(k);
     }
     if (down && k === 'escape') { requestExit(); return; }
-    if (down && k === ' ' && !e.repeat) walk.fire();
+    if (down && k === ' ' && !e.repeat) walk.jump(); // salta en la dirección en la que venías
     // agacharse: Ctrl o C (cada vez que se aprieta cambia); V cambia la vista
-    if (down && !e.repeat && (k === 'control' || k === 'c')) walk.toggleCrouch();
-    if (down && !e.repeat && k === 'v') { walk.toggleView(); drawView(); }
+    if (down && !e.repeat && (k === 'control' || (k === 'c' && !combo))) walk.toggleCrouch();
+    if (down && !e.repeat && k === 'v' && !combo) { walk.toggleView(); drawView(); }
     if (!state.move) walk.setMove((keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0), (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0));
   }
 

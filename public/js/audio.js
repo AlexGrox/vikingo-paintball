@@ -130,6 +130,47 @@ export function playWhoosh(pan = 0, volume = 1) {
   src.stop(t + dur + 0.05);
 }
 
+/**
+ * Una bolita que cae en el tarro de la Tienda (al recargar suena una por bolita: unas 50 por segundo, como un chorro).
+ * Golpecito plástico + el tarro que resuena; cuanto más lleno (fill 0..1), cae sobre otras bolitas y suena más apagado.
+ */
+export function playBallDrop(fill = 0) {
+  if (!ensure()) return;
+  ballDrop(ctx, ctx.currentTime + Math.random() * 0.018, fill, ctx.destination, noiseBuf);
+}
+/** (separada para poder grabarla sin parlantes en las pruebas) */
+export function ballDrop(c, t, fill, dest, buf) {
+  const v = 0.13 + Math.random() * 0.2;
+  const full = Math.min(1, Math.max(0, fill));
+  // el golpe: ruido muy corto y agudo
+  const src = c.createBufferSource();
+  src.buffer = buf;
+  const bp = c.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = (3800 - 1600 * full) * (0.8 + Math.random() * 0.4);
+  bp.Q.value = 1.6;
+  const g = c.createGain();
+  const hit = 0.012 + Math.random() * 0.012;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(v, t + 0.001);
+  g.gain.exponentialRampToValueAtTime(0.0005, t + hit);
+  src.connect(bp).connect(g).connect(dest);
+  src.start(t, Math.random() * 0.4);
+  src.stop(t + hit + 0.01);
+  // el tarro: un tono corto que se apaga (con pocas bolitas resuena más; lleno, casi nada)
+  const o = c.createOscillator();
+  const og = c.createGain();
+  o.type = 'triangle';
+  o.frequency.value = (900 + Math.random() * 450) * (1 + full * 0.35);
+  const ring = 0.05 - 0.03 * full;
+  og.gain.setValueAtTime(0, t);
+  og.gain.linearRampToValueAtTime(v * (0.45 - 0.3 * full), t + 0.002);
+  og.gain.exponentialRampToValueAtTime(0.0005, t + ring);
+  o.connect(og).connect(dest);
+  o.start(t);
+  o.stop(t + ring + 0.01);
+}
+
 /* ---------- Música de fondo (tema de Vikingo) ----------
    Empieza cuando comienza la partida del voucher (main.js llama a startMusic). Si el navegador
    la bloquea, arranca con el primer toque, clic o tecla. */

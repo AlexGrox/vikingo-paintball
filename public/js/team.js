@@ -9,7 +9,8 @@
    - Botón «Salir»: pausa la partida y pregunta «¿Deseas salir del juego?»; si sale, termina sin resultado.
    - A Google Analytics van solo eventos (inicio, resultado y salida antes de tiempo).
    - Bolitas: 100 por partida, en un termómetro abajo a la derecha (verde → rojo). Sin bolitas no se dispara;
-     se recargan solas parado frente al mostrador de la Tienda (donde está el frasco de bolitas).
+     se recargan solas parado frente al mostrador de la Tienda (donde está el frasco de bolitas). Después de
+     llenar las 100, se puede volver a recargar recién cuando quedan 15 o menos.
    - Quien entra con Google (opcional, cuenta.js) guarda cada batalla y sus puntajes en la planilla
      del dueño; al final ve los puntos de la partida y sus totales.
    ========================================================================== */
@@ -94,8 +95,8 @@ function introDialog() {
         el('strong.team-blue', {}, 'equipo azul'), ', marcados con una flecha azul.'),
       el('p', {}, 'Cada impacto es una baja para el equipo que tiró. El eliminado tiene que volver caminando a su bandera para recuperar la vida: la tuya es la roja, detrás de donde arrancás.'),
       el('p', {}, `La partida dura ${SECONDS / 60} minutos y gana el equipo con más bajas.`),
-      el('p', {}, 'Tenés 100 bolitas (abajo a la derecha). Cuando se te acaben, parate frente al mostrador de la Tienda, ', el('strong', {}, 'donde está el frasco de bolitas'),
-        ' —el puesto de toldo a rayas, a la derecha del campo— y se recargan solas.'),
+      el('p', {}, 'Tenés 100 bolitas (abajo a la derecha). Cuando te queden 15 o menos, parate frente al mostrador de la Tienda, ', el('strong', {}, 'donde está el frasco de bolitas'),
+        ' —el puesto de toldo a rayas, a la derecha del campo— y se recargan solas. Con más de 15 no se puede recargar: cuidalas.'),
       el('p.help', {}, 'Movete para esquivar las bolas y cubrite detrás de los bidones, la torre y la caja. El límite del campo es el cerco de yuyos altos.'),
       introAccount()
     ),
@@ -224,14 +225,17 @@ function tick() {
   );
   exitBtn.hidden = game.over;
   // eliminado: hacia dónde y a cuántos metros está tu bandera; en el círculo de tu bandera: zona de baja;
-  // sin bolitas: hacia dónde queda la Tienda; recargando: aviso
+  // sin bolitas: hacia dónde queda la Tienda; recargando: aviso; en el mostrador con muchas: cuándo se puede
   const t = scene().team;
   const zone = !game.out && t.inZone;
   const refill = !game.out && !zone && t.refilling;
-  const empty = !game.out && !zone && !refill && t.ammo < 1;
-  status.hidden = (!game.out && !zone && !refill && !empty) || game.over;
+  const wait = !game.out && !zone && !refill && t.refillWait;
+  const empty = !game.out && !zone && !refill && !wait && t.ammo < 1;
+  status.hidden = (!game.out && !zone && !refill && !wait && !empty) || game.over;
   if (!status.hidden && refill) {
     status.replaceChildren(el('strong', {}, 'Recargando bolitas'), ' en la Tienda…');
+  } else if (!status.hidden && wait) {
+    status.replaceChildren(el('strong', {}, `Todavía tenés ${t.ammo} bolitas`), ` · podés recargar cuando te queden ${t.ammoLow} o menos`);
   } else if (!status.hidden && empty) {
     const h = t.shopHint();
     status.replaceChildren(el('strong', {}, 'Sin bolitas'), ` · andá a la Tienda a recargar ${arrowFor(h.angle)} ${Math.round(h.dist)} m`);
@@ -274,6 +278,8 @@ function onEvent(type, data = {}) {
   } else if (type === 'ammo-empty') {
     const now = performance.now();
     if (now - emptyMsgAt > 2500) { emptyMsgAt = now; floatMessage('¡Sin bolitas! Recargá en la Tienda'); }
+  } else if (type === 'refill-open') {
+    floatMessage(`¡Te quedan ${scene().team.ammoLow}! Ya podés recargar en la Tienda`);
   } else if (type === 'reloaded') {
     drawAmmo(scene().team.ammo);
     floatMessage('¡Recargaste 100 bolitas!');
