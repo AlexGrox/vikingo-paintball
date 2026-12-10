@@ -171,17 +171,49 @@ mano = congelar('Object_7', 'mano')
 guante = congelar('Object_8', 'guante')
 
 
-def alargar(ob, tramos=((0.06, 1.04), (0.14, 1.10), (0.24, 1.16), (0.36, 1.20), (0.52, 1.23), (0.70, 1.25))):
+def alargar(ob, tramos=((0.06, 1.04), (0.14, 1.10), (0.24, 1.16), (0.36, 1.20), (0.52, 1.23), (0.70, 1.25)),
+            paso=0.025, pliegue=0.09):
     """El brazo del paquete termina cortado antes del codo y el corte se veía al apuntar hacia abajo: cada borde abierto
-    grande (el corte de cada antebrazo) se prolonga con anillos que se van ensanchando un poco hacia el codo.
-    tramos: (distancia desde el corte en m, escala del anillo). Los anillos nuevos repiten las coordenadas de textura
-    del borde (la piel ahí es de un solo tono)."""
+    grande (el corte de cada antebrazo) se prolonga con anillos (cada `paso` m) que se van ensanchando un poco hacia el
+    codo. tramos: (distancia desde el corte en m, escala del anillo).
+    Textura: si los anillos repetían la del borde, la piel se veía estirada en rayas. Ahora cada punto nuevo toma la piel
+    del antebrazo real como en un espejo (a d cm del corte hacia afuera, la de d cm hacia la muñeca), yendo y viniendo
+    cada `pliegue` m para no llegar a la mano. Cada cara se pinta desde un solo triángulo del brazo original (así nunca
+    cruza una costura de la textura)."""
     import bmesh
+    from mathutils.bvhtree import BVHTree
+    from mathutils.geometry import barycentric_transform
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     uvl = bm.loops.layers.uv.active
     # el glTF separa los vértices en las costuras de la textura: se unen para que solo queden abiertos los cortes reales
     bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-5)
+    bm.faces.ensure_lookup_table()
+    caras = list(bm.faces)  # el brazo original (los índices del árbol son de esta lista)
+    arbol = BVHTree.FromBMesh(bm)
+    escalas = [(0.0, 1.0)] + list(tramos)
+
+    def escala(x):
+        for (d0, k0), (d1, k1) in zip(escalas, escalas[1:]):
+            if x <= d1:
+                return k0 + (k1 - k0) * (x - d0) / (d1 - d0)
+        return escalas[-1][1]
+
+    def ida_y_vuelta(x):
+        x %= 2 * pliegue
+        return x if x <= pliegue else 2 * pliegue - x
+
+    distancias = [paso * i for i in range(1, int(round(escalas[-1][0] / paso)) + 1)]
+
+    def uv_en(p, desde=None):
+        """Coordenada de textura del brazo original en p (con desde: usando el triángulo más cercano a ese otro punto,
+        extendido sobre su plano)."""
+        _, _, idx, _ = arbol.find_nearest(desde if desde is not None else p)
+        tri = caras[idx].loops
+        co = [l.vert.co for l in tri]
+        uv = [Vector((l[uvl].uv.x, l[uvl].uv.y, 0)) for l in tri]
+        q = barycentric_transform(p if desde is not None else arbol.find_nearest(p)[0], co[0], co[1], co[2], uv[0], uv[1], uv[2])
+        return Vector((q.x, q.y))
     libres = {e for e in bm.edges if e.is_boundary}
     lazos = []
     while libres:  # bordes abiertos agrupados en lazos
@@ -213,21 +245,29 @@ def alargar(ob, tramos=((0.06, 1.04), (0.14, 1.10), (0.24, 1.16), (0.36, 1.20), 
             if not sig:
                 break
             orden.append(sig[0])
-        uv_de = {}
-        for v in orden:
-            for l in v.link_loops:
-                uv_de[v] = l[uvl].uv.copy()
-                break
+        n = len(orden)
+        base = [v.co.copy() for v in orden]
+        # de cada vértice (nuevo o del borde): su punto espejo sobre el antebrazo original
+        espejo = {v: base[i] for i, v in enumerate(orden)}
         prev = orden
-        for dist, k in tramos:
-            nuevo = [bm.verts.new(c + d * dist + (v.co - c) * k) for v in orden]
-            n = len(orden)
+        for dist in distancias:
+            k = escala(dist)
+            nuevo = [bm.verts.new(c + d * dist + (base[i] - c) * k) for i in range(n)]
+            s = ida_y_vuelta(dist)
             for i in range(n):
-                a0, a1, b0, b1 = prev[i], prev[(i + 1) % n], nuevo[i], nuevo[(i + 1) % n]
-                f = bm.faces.new((a0, a1, b1, b0))
-                for l in f.loops:
-                    src = orden[(prev.index(l.vert) if l.vert in prev else nuevo.index(l.vert))]
-                    l[uvl].uv = uv_de[src]
+                espejo[nuevo[i]] = base[i] - d * s
+            for i in range(n):
+                f = bm.faces.new((prev[i], prev[(i + 1) % n], nuevo[(i + 1) % n], nuevo[i]))
+                f.smooth = True  # sombreado suave (si no, el tramo nuevo se ve en cuadraditos)
+                f.material_index = caras[0].material_index
+                pts = [espejo[l.vert] for l in f.loops]
+                # cada esquina toma la piel del punto espejo (continuo entre caras vecinas)
+                uvs = [uv_en(p) for p in pts]
+                if max((a - b).length for a in uvs for b in uvs) > 0.05:
+                    # la cara cae sobre una costura de la textura: se pinta entera desde un solo triángulo
+                    uvs = [uv_en(p, sum(pts, Vector()) / 4) for p in pts]
+                for l, q in zip(f.loops, uvs):
+                    l[uvl].uv = q
             prev = nuevo
         bm.faces.new(prev[::-1])
         print('INFO brazo alargado: corte de', round(largo, 3), 'm en', [round(x, 3) for x in c], 'hacia', [round(x, 2) for x in d])
