@@ -83,10 +83,28 @@ function hopperGeometry(wSeg, hSeg) {
   return g;
 }
 
+const elbowCache = new Map();
+const ELBOW_TOP = 0.135; // altura donde termina el codo (la tolva va sobre él)
+/** Codo de alimentación: sale derecho del receptor, se dobla hacia el costado y vuelve a subir derecho hasta la tolva
+ *  (curva en «S», como los codos de las marcadoras). side: corrimiento lateral de la tolva (+X = izquierda del tirador). */
+function elbowGeometry(side) {
+  if (elbowCache.has(side)) return elbowCache.get(side);
+  const curve = new THREE.CubicBezierCurve3(
+    new THREE.Vector3(0, HOPPER_BASE.y, 0),
+    new THREE.Vector3(0, 0.112, 0),
+    new THREE.Vector3(side, 0.085, 0),
+    new THREE.Vector3(side, ELBOW_TOP, 0),
+  );
+  const g = new THREE.TubeGeometry(curve, 32, 0.0155, 16, false);
+  elbowCache.set(side, g);
+  return g;
+}
+
 /** Tolva negra opaca en forma de huevo inclinado hacia delante, con tapa gris arriba y atrás,
  *  montada sobre el receptor mediante un cuello corto (como la de la foto de referencia).
- *  detail: 1 = la de primera persona (muy lisa); valores menores, menos polígonos (para los soldados, que se ven chicos). */
-export function buildHopper({ detail = 1 } = {}) {
+ *  detail: 1 = la de primera persona (muy lisa); valores menores, menos polígonos (para los soldados, que se ven chicos).
+ *  side: si no es 0, la tolva va corrida hacia el costado sobre un codo (la de primera persona, para que se vean las miras). */
+export function buildHopper({ detail = 1, side = 0 } = {}) {
   const geo = hopperGeometry(Math.max(12, Math.round(96 * detail)), Math.max(8, Math.round(64 * detail)));
   const poly = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.62, metalness: 0.15 });
   const metal = new THREE.MeshStandardMaterial({ color: 0x232427, roughness: 0.36, metalness: 0.65 });
@@ -99,13 +117,19 @@ export function buildHopper({ detail = 1 } = {}) {
     parent.add(m);
     return m;
   };
-  // cuello de alimentación + abrazadera, que salen de la base de la tolva
-  add(geo.neck, metal, 0, 0.11, 0);
-  add(geo.clamp, poly, 0, 0.13, 0);
-  add(geo.screw, metal, 0.026, 0.13, 0);
+  // cuello de alimentación (recto o con codo) + abrazadera, que salen de la base de la tolva
+  if (side) {
+    add(elbowGeometry(side), metal, 0, 0, 0);
+    add(geo.clamp, poly, 0, HOPPER_BASE.y + 0.006, 0); // collar donde el codo entra al receptor
+  } else {
+    add(geo.neck, metal, 0, 0.11, 0);
+  }
+  const lift = side ? ELBOW_TOP - 0.143 : 0; // con codo, la tolva queda a la altura donde termina el codo
+  add(geo.clamp, poly, side, 0.13 + lift, 0);
+  add(geo.screw, metal, side + 0.026, 0.13 + lift, 0);
 
   const tilt = new THREE.Group();
-  tilt.position.set(0, 0.2, -0.005);
+  tilt.position.set(side, 0.2 + lift, -0.005);
   tilt.rotation.x = geo.TILT; // + = el frente baja
   h.add(tilt);
   add(geo.body, new THREE.MeshStandardMaterial({ color: 0x121315, roughness: 0.42, metalness: 0.12 }), 0, 0, 0, tilt);

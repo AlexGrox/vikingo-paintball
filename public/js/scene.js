@@ -23,6 +23,8 @@ import { screenSplat, preloadScreenSplats, floatMessage } from './screen-splats.
 
 const PAINT_COLORS = ['#ff3b1f', '#ffd60a', '#27e36b', '#1e90ff', '#ff2d92', '#b45cff', '#ff8a00', '#00e5ff'];
 const BALL_SPEED = 55; // m/s (antes 38): llega antes al jugador que corre
+const BURST = 10; // bolitas por clic
+const BURST_GAP = 120; // ms entre bolita y bolita de la ráfaga (unas 8 por segundo)
 const MAX_SPLATS = 90;
 const SPLAT_HOLD = 4; // segundos que la mancha se ve nítida
 const SPLAT_SIZE = 0.5; // tamaño real de la mancha (m): la perspectiva la hace pequeña a lo lejos
@@ -1025,15 +1027,42 @@ const RIFLE_GLB = 'models/rifle_m4.glb';
 // en el archivo (m; cañón hacia +X con la boca en x = 0, arriba +Y): base del cuello de la tolva,
 // en el mismo lugar que en el jugador (adelante de la manija y metido 4 cm en el cajón)
 const RIFLE_HOPPER = { x: -0.4, y: -0.009 };
+const RIFLE_HOPPER_SIDE = -0.068; // corrimiento de la tolva hacia la derecha (en los ejes de la marcadora, +X = izquierda)
 // la manguera remote va, como en la Bravo One, de la base de la empuñadura al frente del guardamonte
 const RIFLE_HOSE_END = { x: -0.492, y: -0.078 };
 // tonos del jugador (lineales); las piezas se juntan en metal y plástico con color por vértice
-const RIFLE_TONE = { Black_Metal: 0.022, Grey_Metal: 0.045, Black_Plastic: 0.018, Grey_Plastic: 0.035 };
+const RIFLE_TONE = { Black_Metal: 0.05, Grey_Metal: 0.07, Black_Plastic: 0.035, Grey_Plastic: 0.022 };
+// manos con guantes que agarran el rifle: las del «M4 - FPS Weapon Animations Pack (v.1)» de BarcodeGames (CC BY 4.0,
+// crédito en legal.js), congeladas en la pose de arma lista y llevadas a los ejes del archivo del rifle con
+// tools/manos/extraer_manos.py
+const HANDS_GLB = 'models/manos/manos.glb';
+// con la luz del escenario (sol + relleno de la marcadora) la piel y el guante salían lavados: se oscurecen un poco
+const HANDS_TONE = { piel: 0.5, guante: 0.8 };
+// con esas manos el rifle quedaba chico: se agranda (con tolva y manguera) alrededor del gatillo; las manos no cambian de
+// tamaño y extraer_manos.py ya las corrió para que sigan agarrando la empuñadura y el guardamanos (ESCALA_ARMA = 1.15)
+const RIFLE_GROW = 1.15;
+const RIFLE_TRIGGER = { x: -0.5222, y: -0.0628 }; // gatillo en el archivo del rifle
 let rifleTemplatePromise = null;
+
+function loadHands() {
+  return new GLTFLoader().loadAsync(HANDS_GLB).then((gltf) => {
+    gltf.scene.updateMatrixWorld(true);
+    const parts = [];
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+      for (const t of ['map', 'normalMap']) if (o.material[t]) o.material[t].anisotropy = 4;
+      o.material.color.multiplyScalar(HANDS_TONE[o.material.name] ?? 1);
+      parts.push({ geo: g, mat: o.material });
+    });
+    return parts;
+  });
+}
 
 function loadRifleTemplate() {
   if (!rifleTemplatePromise) {
-    rifleTemplatePromise = new GLTFLoader().loadAsync(RIFLE_GLB).then((gltf) => {
+    const hands = loadHands().catch((e) => { console.warn('Manos no disponibles', e); return null; });
+    rifleTemplatePromise = Promise.all([new GLTFLoader().loadAsync(RIFLE_GLB), hands]).then(([gltf, handsTpl]) => {
       gltf.scene.updateMatrixWorld(true);
       const metal = [], plastic = [];
       let grip = null;
@@ -1072,7 +1101,10 @@ function loadRifleTemplate() {
         if (gp.getY(i) < gy + 0.012) { foot.add(new THREE.Vector3(gp.getX(i), gp.getY(i), gp.getZ(i))); n++; }
       }
       foot.divideScalar(n);
+      if (handsTpl) for (const p of handsTpl) fix(p.geo);
       return {
+        hands: handsTpl,
+        trigger: toMarker(RIFLE_TRIGGER.x, RIFLE_TRIGGER.y, 0),
         metal: fix(mergeGeometries(metal)),
         plastic: fix(mergeGeometries(plastic)),
         hopper: toMarker(RIFLE_HOPPER.x, RIFLE_HOPPER.y, 0),
@@ -1085,8 +1117,9 @@ function loadRifleTemplate() {
         ].map(([x, y]) => toMarker(x, y, foot.z)),
         muzzleZ: box.max.x - ox,
         mats: {
-          metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.43, metalness: 0.37 }),
-          plastic: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }),
+          // negro intenso con brillo metálico: casi sin color propio (no se ve gris a la sombra) y reflejos del sol y del cielo
+          metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 1, envMapIntensity: 1.6 }),
+          plastic: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.85, envMapIntensity: 1.4 }),
         },
       };
     });
@@ -1094,14 +1127,20 @@ function loadRifleTemplate() {
   return rifleTemplatePromise;
 }
 
-/** Rifle de primera persona con tolva y manguera remote */
+/** Rifle de primera persona con tolva y manguera remote, agarrado por las manos */
 function rifleFromTemplate(tpl) {
   const root = new THREE.Group();
-  root.add(new THREE.Mesh(tpl.metal, tpl.mats.metal), new THREE.Mesh(tpl.plastic, tpl.mats.plastic));
-  // tolva: buildHopper pone la base del cuello en (0, HOPPER_BASE.y, HOPPER_BASE.z)
-  const hopper = buildHopper();
+  // el arma va en su propio grupo, agrandado alrededor del gatillo (las manos quedan en root, de su tamaño)
+  const gun = new THREE.Group();
+  gun.scale.setScalar(RIFLE_GROW);
+  gun.position.copy(tpl.trigger).multiplyScalar(1 - RIFLE_GROW);
+  root.add(gun);
+  gun.add(new THREE.Mesh(tpl.metal, tpl.mats.metal), new THREE.Mesh(tpl.plastic, tpl.mats.plastic));
+  // tolva: buildHopper pone la base del cuello en (0, HOPPER_BASE.y, HOPPER_BASE.z). Va corrida a la derecha del
+  // tirador sobre un codo, para que se vean el alza y el guión del rifle
+  const hopper = buildHopper({ side: RIFLE_HOPPER_SIDE });
   hopper.position.set(0, tpl.hopper.y - 0.065, tpl.hopper.z);
-  root.add(hopper);
+  gun.add(hopper);
   // manguera remote de malla trenzada, con un racor en cada punta
   const curve = new THREE.CatmullRomCurve3(tpl.hose);
   const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.0055, 8), new THREE.MeshStandardMaterial({
@@ -1110,17 +1149,18 @@ function rifleFromTemplate(tpl) {
   }));
   const fitGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.02, 12);
   const fitMat = new THREE.MeshStandardMaterial({ color: 0x232427, roughness: 0.36, metalness: 0.65 });
-  root.add(hose);
+  gun.add(hose);
   for (const t of [0, 1]) {
     const fit = new THREE.Mesh(fitGeo, fitMat);
     fit.position.copy(curve.getPointAt(t));
     fit.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), curve.getTangentAt(t));
-    root.add(fit);
+    gun.add(fit);
   }
+  for (const p of tpl.hands || []) root.add(new THREE.Mesh(p.geo, p.mat));
   root.traverse((o) => o.isMesh && (o.castShadow = true));
   const muzzle = new THREE.Object3D();
   muzzle.position.set(0, 0.032, tpl.muzzleZ + 0.005);
-  root.add(muzzle);
+  gun.add(muzzle);
   return { root, muzzle };
 }
 
@@ -2691,7 +2731,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     linkTip.style.transform = `translate(${(x - w / 2).toFixed(1)}px, ${(y - h - 7).toFixed(1)}px)`;
   }
   let navigating = false;
-  let lastShot = 0;
+  let burstLeft = 0; // bolitas que faltan de la ráfaga en curso
   let shotCount = 0;
   let running = true;
   const tmpV = new THREE.Vector3();
@@ -2787,9 +2827,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   }
   function walkFire() {
     if (!WALK.active || navigating || mode !== 'home') return;
-    shoot();
-    crosshair.classList.add('fire');
-    setTimeout(() => crosshair.classList.remove('fire'), 70);
+    fireBurst(true);
   }
   Object.defineProperty(walkApi, 'active', { get: () => WALK.active }); // (Object.assign copiaría el valor, no el getter)
   Object.assign(walkApi, {
@@ -2870,9 +2908,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     if (e.button !== 0 || navigating || mode !== 'home') return;
     setPointer(e);
     updateAim();
-    shoot();
-    crosshair.classList.add('fire');
-    setTimeout(() => crosshair.classList.remove('fire'), 70);
+    fireBurst(false);
     if (e.pointerType === 'touch') setTimeout(() => crosshair.classList.remove('visible'), 900);
   };
   canvas.addEventListener('pointermove', onMove);
@@ -2913,10 +2949,29 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const mists = []; // nubes de pintura pulverizada de cada impacto
   const sprayTex = sprayTexture();
 
+  /** Un clic (o un toque) dispara una ráfaga de BURST bolitas seguidas; mientras dura, otro clic no hace nada.
+   *  Cada bolita sale hacia donde apunta la mira en ese momento. walking: ráfaga del recorrido a pie. */
+  function fireBurst(walking) {
+    if (burstLeft > 0) return;
+    // apuntando a un cartel o a una placa (WhatsApp, Instagram, ubicación) sale un solo tiro: con la ráfaga, cada
+    // bolita que le pegara volvería a abrir la página o la ventana (en los juegos no abren nada: ahí sigue la ráfaga)
+    const ud = updateAim()?.object.userData || {};
+    burstLeft = !navLocked && (ud.section || ud.link) ? 1 : BURST;
+    const step = () => {
+      if (burstLeft <= 0) return;
+      // si en el medio se abre una página o termina el recorrido, la ráfaga se corta
+      if (navigating || mode !== 'home' || (walking && !WALK.active)) { burstLeft = 0; return; }
+      burstLeft--;
+      shoot();
+      crosshair.classList.add('fire');
+      setTimeout(() => crosshair.classList.remove('fire'), BURST_GAP - 15);
+      if (burstLeft > 0) setTimeout(step, BURST_GAP);
+    };
+    step();
+  }
+
   function shoot() {
-    const now = performance.now();
-    if (now - lastShot < 120 || team.playerOut || playerInZone()) return;
-    lastShot = now;
+    if (team.playerOut || playerInZone()) return;
     if (shotCount++ === 0 && onFirstShot) onFirstShot();
     if (onShot) onShot();
 
