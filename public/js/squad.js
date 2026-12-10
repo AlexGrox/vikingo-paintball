@@ -2,7 +2,8 @@
    Juego en equipo (2 contra 2): el campo en rombo y los jugadores que maneja la computadora.
    - El campo es un rombo (diagrama del dueño): en la punta de nuestro lado, detrás de donde arrancás,
      está la bandera roja; en la punta de enfrente, dentro del pasillo del fuerte, la azul. Durante la
-     partida una cinta amarilla marca el límite y un aro en el piso marca cada base.
+     partida un aro en el piso marca cada base. Los jugadores de la computadora se mueven dentro del rombo;
+     vos podés recorrer todo el campo hasta el cerco de yuyos altos (por ejemplo, para recargar en la Tienda).
    - Nuestro equipo: vos (la cámara) y un compañero con chaleco verde y brazalete rojo.
      Equipo azul: dos jugadores (el modelo tal como es: chaleco negro y brazalete azul).
    - Cada uno arranca junto a su bandera y corre de un punto a otro de su mitad del campo (y un poco más),
@@ -91,29 +92,10 @@ function makeArrow(color, edgeColor) {
   return arrow;
 }
 
-/** Cinta amarilla del límite (sobre estacas), aros de las bases y la columna de luz que marca tu bandera */
+/** Aros de las bases y la columna de luz que marca tu bandera (el límite del campo es el cerco de yuyos altos) */
 function buildCourse(groundHeight) {
   const g = new THREE.Group();
   g.name = 'circuito';
-  const { cx, cz, hx, hz } = DIAMOND;
-  const V = [[cx, cz + hz], [cx + hx, cz], [cx, cz - hz], [cx - hx, cz]];
-  const tapeMat = new THREE.MeshLambertMaterial({ color: 0xffd21f, emissive: 0x403000 });
-  const stakeMat = new THREE.MeshLambertMaterial({ color: 0x3a2a1a });
-  const stakes = [];
-  for (let i = 0; i < 4; i++) {
-    const [ax, az] = V[i], [bx, bz] = V[(i + 1) % 4];
-    const len = Math.hypot(bx - ax, bz - az);
-    const n = Math.ceil(len / 4.5);
-    for (let k = 0; k < n; k++) stakes.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]);
-    const tape = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.06, len), tapeMat);
-    tape.position.set((ax + bx) / 2, groundHeight((ax + bx) / 2, (az + bz) / 2) + 0.85, (az + bz) / 2);
-    tape.rotation.y = Math.atan2(bx - ax, bz - az);
-    g.add(tape);
-  }
-  const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.03, 0.035, 1, 6), stakeMat, stakes.length);
-  const m = new THREE.Matrix4();
-  stakes.forEach(([x, z], i) => posts.setMatrixAt(i, m.makeTranslation(x, groundHeight(x, z) + 0.5, z)));
-  g.add(posts);
   for (const [team, color] of [['red', 0xff3b2f], ['blue', 0x2f7bff]]) {
     const b = BASES[team];
     const ring = new THREE.Mesh(new THREE.RingGeometry(BASE_REACH - 0.25, BASE_REACH, 40).rotateX(-Math.PI / 2),

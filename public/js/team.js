@@ -8,10 +8,15 @@
    - Mientras dura se camina por el campo (walk.js), suena la música y los carteles no navegan.
    - Botón «Salir»: pausa la partida y pregunta «¿Deseas salir del juego?»; si sale, termina sin resultado.
    - A Google Analytics van solo eventos (inicio, resultado y salida antes de tiempo).
+   - Bolitas: 100 por partida, en un termómetro abajo a la derecha (verde → rojo). Sin bolitas no se dispara;
+     se recargan solas parado frente al mostrador de la Tienda (donde está el frasco de bolitas).
+   - Quien entra con Google (opcional, cuenta.js) guarda cada batalla y sus puntajes en la planilla
+     del dueño; al final ve los puntos de la partida y sus totales.
    ========================================================================== */
 import { el, modal, toast } from './ui.js';
 import { trackEvent } from './analytics.js';
 import { floatMessage } from './screen-splats.js';
+import { accountPanel, getAccount, battleStart, battleEnd } from './cuenta.js';
 
 const SECONDS = 300;
 const LABEL = 'Jugar en equipo 2 vs 2';
@@ -26,7 +31,9 @@ let hud = null;
 let status = null;
 let stats = null;
 let exitBtn = null;
-let game = null; // { endAt, startedAt, timer, over, score: { red, blue }, mine, out, pausedAt }
+let ammo = null; // termómetro de bolitas { root, fill, num }
+let emptyMsgAt = 0;
+let game = null; // { endAt, startedAt, timer, over, score: { red, blue }, mine, deaths, out, pausedAt, pausedTotal, tokenP }
 
 export function initTeam({ getScene, onStart, onEnd, onResume, navigate }) {
   scene = getScene;
@@ -42,7 +49,14 @@ export function initTeam({ getScene, onStart, onEnd, onResume, navigate }) {
   stats = el('div.th-stats');
   exitBtn = el('button.th-exit', { type: 'button', onclick: exitDialog, title: 'Terminar la partida' }, 'Salir ✕');
   hud.append(stats, exitBtn);
-  document.querySelector('#hud').append(btn, hud, status);
+  // termómetro de bolitas: el tubo se vacía y pasa de verde a rojo; en el bulbo, cuántas quedan
+  const fill = el('div.am-fill'), num = el('span.am-num', {}, '100');
+  ammo = {
+    root: el('div#ammo-meter', { hidden: true, role: 'meter', 'aria-label': 'Bolitas que te quedan', 'aria-valuemin': '0', 'aria-valuemax': '100' },
+      el('div.am-tube', {}, fill, el('div.am-glass')), el('div.am-bulb', {}, num), el('div.am-label', {}, 'bolitas')),
+    fill, num,
+  };
+  document.querySelector('#hud').append(btn, hud, status, ammo.root);
   refresh();
   return { requestExit: exitDialog };
 }
@@ -59,7 +73,10 @@ function introDialog() {
         el('strong.team-blue', {}, 'equipo azul'), ', marcados con una flecha azul.'),
       el('p', {}, 'Cada impacto es una baja para el equipo que tiró. El eliminado tiene que volver caminando a su bandera para recuperar la vida: la tuya es la roja, detrás de donde arrancás.'),
       el('p', {}, `La partida dura ${SECONDS / 60} minutos y gana el equipo con más bajas.`),
-      el('p.help', {}, 'Movete para esquivar las bolas y cubrite detrás de los bidones, la torre y la caja. La cinta amarilla marca el límite del campo.')
+      el('p', {}, 'Tenés 100 bolitas (abajo a la derecha). Cuando se te acaben, parate frente al mostrador de la Tienda, ', el('strong', {}, 'donde está el frasco de bolitas'),
+        ' —el puesto de toldo a rayas, a la derecha del campo— y se recargan solas.'),
+      el('p.help', {}, 'Movete para esquivar las bolas y cubrite detrás de los bidones, la torre y la caja. El límite del campo es el cerco de yuyos altos.'),
+      accountPanel()
     ),
     actions: [
       { label: 'Ahora no', variant: 'ghost', onClick: (cl) => cl() },
@@ -82,13 +99,16 @@ async function startGame() {
   }
   btn.disabled = false;
   const now = performance.now();
-  game = { startedAt: now, endAt: now + SECONDS * 1000, timer: setInterval(tick, 250), over: false, score: { red: 0, blue: 0 }, mine: 0, out: false, pausedAt: 0 };
+  game = { startedAt: now, endAt: now + SECONDS * 1000, timer: setInterval(tick, 250), over: false, score: { red: 0, blue: 0 }, mine: 0, deaths: 0, out: false, pausedAt: 0, pausedTotal: 0,
+    tokenP: battleStart() }; // con cuenta de Google: permiso para guardar la batalla (si falla, se juega igual)
   s.team.onEvent = onEvent;
   s.setNavLocked(true);
   onStartCb && onStartCb();
   trackEvent('equipo_inicio');
   refresh();
   hud.hidden = false;
+  ammo.root.hidden = false;
+  drawAmmo(s.team.ammo ?? 100);
   tick();
   floatMessage('¡A jugar!');
 }
@@ -120,7 +140,9 @@ function exitDialog() {
 
 function resume() {
   if (!game?.pausedAt) return;
-  game.endAt += performance.now() - game.pausedAt; // el reloj no corrió mientras estuvo el cartel
+  const paused = performance.now() - game.pausedAt;
+  game.endAt += paused; // el reloj no corrió mientras estuvo el cartel
+  game.pausedTotal += paused;
   game.pausedAt = 0;
   scene()?.team?.setPaused(false);
   tick();
@@ -130,8 +152,39 @@ function quit() {
   const g = game;
   if (!g) return;
   clearInterval(g.timer);
-  trackEvent('equipo_salir', { bajas_equipo: g.score.red, bajas_azul: g.score.blue, bajas_propias: g.mine, segundos: Math.round(((g.pausedAt || performance.now()) - g.startedAt) / 1000) });
+  trackEvent('equipo_salir', { bajas_equipo: g.score.red, bajas_azul: g.score.blue, bajas_propias: g.mine, segundos: playedSeconds(g) });
+  saveBattle(g, true); // queda anotada como abandonada (sin puntos)
   end();
+}
+
+/** Segundos jugados, sin contar las pausas */
+function playedSeconds(g) {
+  return Math.round(((g.pausedAt || performance.now()) - g.startedAt - g.pausedTotal) / 1000);
+}
+
+/** Anota la batalla en la planilla (solo con cuenta de Google). Devuelve la respuesta del registro o null. */
+async function saveBattle(g, abandoned) {
+  const token = await g.tokenP;
+  if (!token) return null;
+  const r = await battleEnd(token, {
+    rojo: g.score.red, azul: g.score.blue, propias: g.mine, eliminado: g.deaths,
+    segundos: abandoned ? playedSeconds(g) : SECONDS, abandonada: abandoned,
+  });
+  if (!r.ok) console.warn('No se guardó la batalla:', r.error);
+  return r.ok ? r : null;
+}
+
+/** Termómetro: altura y color según las bolitas que quedan (100 = verde, 0 = rojo) */
+function drawAmmo(left) {
+  const max = scene()?.team?.ammoMax || 100;
+  const k = Math.max(0, Math.min(1, left / max));
+  const color = `hsl(${Math.round(120 * k)}, 85%, ${Math.round(44 + 6 * (1 - k))}%)`;
+  ammo.fill.style.height = `${k * 100}%`;
+  ammo.root.style.setProperty('--am-color', color);
+  ammo.num.textContent = String(left);
+  ammo.root.setAttribute('aria-valuenow', String(left));
+  ammo.root.classList.toggle('low', left > 0 && k <= 0.2);
+  ammo.root.classList.toggle('empty', left <= 0);
 }
 
 function arrowFor(angle) {
@@ -149,10 +202,19 @@ function tick() {
     el('span.th-blue', { title: 'Bajas del equipo azul' }, `🔵 ${game.score.blue}`)
   );
   exitBtn.hidden = game.over;
-  // eliminado: hacia dónde y a cuántos metros está tu bandera; en el círculo de tu bandera: zona de baja
-  const zone = !game.out && scene().team.inZone;
-  status.hidden = (!game.out && !zone) || game.over;
-  if (!status.hidden && game.out) {
+  // eliminado: hacia dónde y a cuántos metros está tu bandera; en el círculo de tu bandera: zona de baja;
+  // sin bolitas: hacia dónde queda la Tienda; recargando: aviso
+  const t = scene().team;
+  const zone = !game.out && t.inZone;
+  const refill = !game.out && !zone && t.refilling;
+  const empty = !game.out && !zone && !refill && t.ammo < 1;
+  status.hidden = (!game.out && !zone && !refill && !empty) || game.over;
+  if (!status.hidden && refill) {
+    status.replaceChildren(el('strong', {}, 'Recargando bolitas'), ' en la Tienda…');
+  } else if (!status.hidden && empty) {
+    const h = t.shopHint();
+    status.replaceChildren(el('strong', {}, 'Sin bolitas'), ` · andá a la Tienda a recargar ${arrowFor(h.angle)} ${Math.round(h.dist)} m`);
+  } else if (!status.hidden && game.out) {
     const h = scene().team.flagHint();
     status.replaceChildren(
       el('strong', {}, 'Estás eliminado'),
@@ -177,6 +239,7 @@ function onEvent(type, data = {}) {
     }
   } else if (type === 'player-out') {
     game.score.blue++;
+    game.deaths++;
     game.out = true;
     floatMessage('¡Te dieron! Volvé a tu bandera');
   } else if (type === 'player-back') {
@@ -184,6 +247,16 @@ function onEvent(type, data = {}) {
     floatMessage('¡Recuperaste la vida!');
   } else if (type === 'back' && data.team === 'red') {
     floatMessage('Tu compañero volvió al juego');
+  } else if (type === 'ammo') {
+    drawAmmo(data.left);
+    return; // una por bolita: no hace falta redibujar el contador
+  } else if (type === 'ammo-empty') {
+    const now = performance.now();
+    if (now - emptyMsgAt > 2500) { emptyMsgAt = now; floatMessage('¡Sin bolitas! Recargá en la Tienda'); }
+  } else if (type === 'reloaded') {
+    drawAmmo(scene().team.ammo);
+    floatMessage('¡Recargaste 100 bolitas!');
+    trackEvent('equipo_recarga');
   }
   tick();
 }
@@ -198,10 +271,11 @@ function finish() {
   const result = red > blue ? 'ganado' : red < blue ? 'perdido' : 'empate';
   trackEvent('equipo_' + result, { bajas_equipo: red, bajas_azul: blue, bajas_propias: g.mine });
   floatMessage({ ganado: '¡Ganó tu equipo!', perdido: 'Ganó el equipo azul', empate: '¡Empate!' }[result]);
+  const saved = saveBattle(g, false); // se guarda mientras se ve el final
   // se ve el final en el campo y después el cartel
   setTimeout(() => {
     end();
-    resultDialog(result, g.score, g.mine);
+    resultDialog(result, g.score, g.mine, saved);
   }, 2600);
 }
 
@@ -210,6 +284,7 @@ function end() {
   game = null;
   hud.hidden = true;
   status.hidden = true;
+  ammo.root.hidden = true;
   if (s?.team) {
     s.team.onEvent = null;
     s.team.stop();
@@ -219,14 +294,28 @@ function end() {
   refresh();
 }
 
-function resultDialog(result, score, mine) {
+function resultDialog(result, score, mine, saved) {
   const tally = `Bajas: tu equipo ${score.red}, equipo azul ${score.blue}.`;
   const own = mine === 1 ? 'Vos hiciste 1.' : mine > 1 ? `Vos hiciste ${mine}.` : 'Esta vez no hiciste ninguna.';
   const title = { ganado: '🏆 ¡Ganó tu equipo!', perdido: 'Ganó el equipo azul', empate: '¡Empate!' }[result];
+  // puntos y totales del jugador (con cuenta de Google); se completan cuando responde el registro
+  const acc = getAccount();
+  const save = el('p.battle-save', {}, acc ? 'Guardando tu batalla…' : 'Entrá con Google al empezar la próxima y tus batallas y puntajes quedan guardados.');
+  const n = (v) => Number(v || 0).toLocaleString('es-AR');
+  saved.then((r) => {
+    if (!r) { if (acc) save.textContent = 'Esta batalla no se pudo guardar.'; return; }
+    const t = r.total || {};
+    save.replaceChildren(
+      'Sumaste ', el('strong', {}, `${n(r.puntos)} puntos`), '. ',
+      t.record ? el('strong', {}, '¡Nuevo récord! ') : '',
+      `Llevás ${n(t.batallas)} ${t.batallas === 1 ? 'batalla' : 'batallas'} (${n(t.ganadas)} ganadas) y ${n(t.puntos)} puntos en total.`
+    );
+  });
   modal({
     title,
     body: el('div.voucher-intro', {},
       el('p', {}, `${tally} ${own}`),
+      save,
       el('p.help', {}, '¿Querés vivirlo de verdad? Reservá tu partida en Vikingo Paintball.')
     ),
     actions: [

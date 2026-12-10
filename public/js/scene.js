@@ -16,7 +16,7 @@ import { createAtmosphere, installCloudShadows, cloudUniforms, cloudOccludes } f
 import { mediaUrl } from './media.js';
 import { createDrum, DRUM_HEIGHT, createWoodBarrel, cardboardMaterial, thatchMaterial } from './props.js';
 import { createRunner, PAINT as RUNNER_PAINT } from './runners.js';
-import { createSquad, BASES, BASE_REACH, clampToDiamond, inBaseZone } from './squad.js';
+import { createSquad, BASES, BASE_REACH, inBaseZone } from './squad.js';
 import { buildHopper } from './hopper.js';
 import { createLinks3D } from './links3d.js';
 import { screenSplat, preloadScreenSplats, floatMessage } from './screen-splats.js';
@@ -25,6 +25,10 @@ const PAINT_COLORS = ['#ff3b1f', '#ffd60a', '#27e36b', '#1e90ff', '#ff2d92', '#b
 const BALL_SPEED = 55; // m/s (antes 38): llega antes al jugador que corre
 const BURST = 10; // bolitas por clic
 const BURST_GAP = 120; // ms entre bolita y bolita de la ráfaga (unas 8 por segundo)
+// juego en equipo: bolitas por partida; se recargan solas parado frente al mostrador de la Tienda, bajo el toldo
+const AMMO_MAX = 100;
+const AMMO_REFILL = 50; // bolitas por segundo mientras recargás
+const SHOP_REACH = 1.1; // metros por delante del mostrador (además de lo que ocupa el cuerpo del jugador)
 const MAX_SPLATS = 90;
 const SPLAT_HOLD = 4; // segundos que la mancha se ve nítida
 const SPLAT_SIZE = 0.5; // tamaño real de la mancha (m): la perspectiva la hace pequeña a lo lejos
@@ -1599,22 +1603,55 @@ function buildStations({ scene, woodMat, logMat, solid }) {
       rack.push(m);
       for (const px of [-0.45, 0.3]) add(g, pegGeo, logMat, px, 0.94 + i * 0.52, -1.15);
     }
-    // cajas de bolas de colores sobre el mostrador: las 120 bolas son una sola malla (cada una con su color)
-    const ballGeo = new THREE.SphereGeometry(0.034, 6, 4);
-    const boxGeo = new THREE.BoxGeometry(0.52, 0.16, 0.42);
-    const balls = new THREE.InstancedMesh(ballGeo, new THREE.MeshLambertMaterial(), 120);
-    const mtx = new THREE.Matrix4(), ballCol = new THREE.Color();
-    ['#ffd60a', '#ff3b1f', '#27e36b', '#1e90ff'].forEach((col, ci) => {
-      const cx = -1.35 + ci * 0.62;
-      add(g, boxGeo, woodMat, cx, 1.08, 0.95);
-      ballCol.set(col);
-      for (let k = 0; k < 30; k++) {
-        mtx.makeTranslation(cx - 0.2 + (k % 6) * 0.08, 1.18 + Math.floor(k / 18) * 0.04, 0.8 + (Math.floor(k / 6) % 3) * 0.13);
-        balls.setMatrixAt(ci * 30 + k, mtx);
-        balls.setColorAt(ci * 30 + k, ballCol);
+    // frasco de vidrio lleno de bolitas sobre el mostrador (ahí se recarga en el juego en equipo): las bolitas son
+    // una sola malla, cada una con su color, apiladas en capas dentro del frasco
+    {
+      const JAR_R = 0.2, JAR_H = 0.46, top = 1.0; // el mostrador llega a 1 m
+      let seed = 7;
+      const jr = () => ((seed = (seed * 16807) % 2147483647) / 2147483647); // azar propio: no mueve el resto del escenario
+      const ballGeo = new THREE.SphereGeometry(0.034, 7, 5);
+      const spots = [];
+      for (let layer = 0; layer < 6; layer++) {
+        const y = top + 0.036 + layer * 0.06;
+        const shift = (layer % 2) * 0.034;
+        for (let gx = -3; gx <= 3; gx++) for (let gz = -3; gz <= 3; gz++) {
+          const x = gx * 0.068 + shift, z = gz * 0.068 + shift * 0.5;
+          if (Math.hypot(x, z) < JAR_R - 0.045) spots.push([x, y, z]);
+        }
       }
-    });
-    g.add(balls);
+      const balls = new THREE.InstancedMesh(ballGeo, new THREE.MeshLambertMaterial(), spots.length);
+      const mtx = new THREE.Matrix4(), ballCol = new THREE.Color();
+      spots.forEach(([x, y, z], k) => {
+        mtx.makeTranslation(x + (jr() - 0.5) * 0.01, y + (jr() - 0.5) * 0.01, 0.95 + z + (jr() - 0.5) * 0.01);
+        balls.setMatrixAt(k, mtx);
+        balls.setColorAt(k, ballCol.set(PAINT_COLORS[Math.floor(jr() * PAINT_COLORS.length)]));
+      });
+      g.add(balls);
+      // vidrio: se ve el contenido con un brillo suave (sin escribir profundidad, para que no tape las bolitas)
+      const glass = new THREE.MeshStandardMaterial({ color: 0xe6f6ff, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false });
+      const jar = add(g, new THREE.CylinderGeometry(JAR_R, JAR_R * 0.96, JAR_H, 28, 1, true), glass, 0, top + JAR_H / 2, 0.95);
+      jar.userData.noHit = true;
+      jar.renderOrder = 2;
+      add(g, new THREE.CylinderGeometry(JAR_R * 0.96, JAR_R * 0.96, 0.012, 28), glass, 0, top + 0.006, 0.95).renderOrder = 2;
+      // boca, tapa roja y etiqueta «BOLITAS»
+      add(g, new THREE.TorusGeometry(JAR_R * 0.99, 0.012, 6, 28).rotateX(Math.PI / 2), glass, 0, top + JAR_H, 0.95).renderOrder = 2;
+      const lidMat = new THREE.MeshStandardMaterial({ color: 0xc4231a, roughness: 0.45, metalness: 0.3 });
+      add(g, new THREE.CylinderGeometry(JAR_R * 1.04, JAR_R * 1.04, 0.07, 28), lidMat, 0, top + JAR_H + 0.04, 0.95);
+      const [lc, lg] = makeCanvas(256, 96);
+      lg.fillStyle = '#f3e6c8';
+      lg.fillRect(0, 0, 256, 96);
+      lg.strokeStyle = '#a3261a';
+      lg.lineWidth = 6;
+      lg.strokeRect(6, 6, 244, 84);
+      lg.fillStyle = '#1a120b';
+      lg.font = 'bold 52px Impact, Arial Black, sans-serif';
+      lg.textAlign = 'center';
+      lg.textBaseline = 'middle';
+      lg.fillText('BOLITAS', 128, 52);
+      const label = add(g, new THREE.CylinderGeometry(JAR_R + 0.004, JAR_R + 0.004, 0.11, 20, 1, true, -0.75, 1.5),
+        new THREE.MeshLambertMaterial({ map: canvasTex(lc) }), 0, top + 0.16, 0.95);
+      label.userData.noHit = true;
+    }
     const box = cardboardMaterial(); // cajas de cartón con cinta
     add(g, new THREE.BoxGeometry(0.55, 0.42, 0.45), box, 2.45, 0.21, 1.4);
     add(g, new THREE.BoxGeometry(0.5, 0.38, 0.42), box, 2.42, 0.61, 1.38).rotation.y = 0.2;
@@ -2267,7 +2304,26 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   /* ----- juego en equipo (2 contra 2): los jugadores que maneja la computadora (squad.js) ----- */
   // active: hay partida; playerOut: te eliminaron (no disparás hasta volver a tu bandera); safe: segundos sin que te
   // puedan pegar al volver; outT: segundos eliminado (sin caminar por el campo, volvés solo a los 8 s)
-  const team = { active: false, playerOut: false, safe: 0, outT: 0, paused: false };
+  const team = { active: false, playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false };
+  // dónde se recarga: solo parado frente al mostrador del puesto de la Tienda, bajo el toldo (en coordenadas del puesto:
+  // a lo ancho del mostrador y hasta SHOP_REACH m por delante de él; atrás y a los costados no)
+  const SHOP = (() => {
+    const st = STATIONS.tienda, c = Math.cos(st.rot), s = Math.sin(st.rot);
+    const front = 1.375; // frente del mostrador
+    const ahead = (x, z) => {
+      const dx = x - st.prop[0], dz = z - st.prop[1];
+      return { lx: dx * c - dz * s, lz: dx * s + dz * c };
+    };
+    return {
+      // punto al que apunta la flecha: el medio de la franja de recarga
+      x: st.prop[0] + s * (front + 0.4 + SHOP_REACH / 2),
+      z: st.prop[1] + c * (front + 0.4 + SHOP_REACH / 2),
+      has(x, z) {
+        const p = ahead(x, z);
+        return Math.abs(p.lx) <= 2.1 && p.lz >= front && p.lz <= front + 0.4 + SHOP_REACH;
+      },
+    };
+  })();
   const teamApi = { onEvent: null }; // la partida (team.js) se entera de las bajas
   const squad = createSquad({
     scene,
@@ -2305,6 +2361,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   }
   Object.defineProperty(teamApi, 'playerOut', { get: () => team.playerOut }); // (Object.assign copiaría el valor, no el getter)
   Object.defineProperty(teamApi, 'inZone', { get: () => !team.playerOut && playerInZone() });
+  Object.defineProperty(teamApi, 'ammo', { get: () => Math.floor(team.ammo) });
+  Object.defineProperty(teamApi, 'refilling', { get: () => team.refilling });
+  teamApi.ammoMax = AMMO_MAX;
   if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__vpSquad = squad; // pruebas automáticas en el PC
 
   /* ----- caja de palés en primer plano (como en la foto) ----- */
@@ -2448,7 +2507,16 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   for (const b of [BASES.red, BASES.blue]) colliders.push({ x: b.x, z: b.z, r: 0.25 }); // mástiles de las banderas
   colliders.push({ x: -2.1, z: -26.6, r: 0.3 }, { x: 2.1, z: -26.6, r: 0.3 }); // postes del cartel de Juegos
   colliders.push({ x: STATIONS.reservas.prop[0], z: STATIONS.reservas.prop[1], r: 4.8 }); // casa larga
-  colliders.push({ x: STATIONS.tienda.prop[0], z: STATIONS.tienda.prop[1], r: 2.8 }); // puesto de mercado
+  {
+    // puesto de mercado con su forma real (mostrador, pared de atrás y costados como un solo bloque, más las cajas de
+    // cartón): se puede llegar caminando hasta pegado al mostrador para recargar bolitas
+    const st = STATIONS.tienda, c = Math.cos(st.rot), s = Math.sin(st.rot);
+    const local = (lx, lz, hw, hd) =>
+      colliders.push(...boxColliders(st.prop[0] + lx * c + lz * s, st.prop[1] - lx * s + lz * c, hw, hd, st.rot, 0.5));
+    local(0, 0.04, 1.95, 1.34); // de la pared de atrás (−1,3) al frente del mostrador (1,375)
+    local(2.45, 1.4, 0.3, 0.25); // cajas
+    local(-2.5, 1.2, 0.3, 0.25);
+  }
 
   const ropeMat = new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 1 });
   const ropeGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 6);
@@ -3037,7 +3105,6 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   function resolveWalk(x, z) {
     const d = Math.hypot(x / 1.3, z + 16);
     if (d > WALK_LIMIT) { const k = WALK_LIMIT / d; x *= k; z = -16 + (z + 16) * k; }
-    if (team.active) [x, z] = clampToDiamond(x, z, PLAYER_R); // en el juego en equipo, dentro de la cinta
     for (let it = 0; it < 2; it++) {
       for (const c of colliders) {
         const dx = x - c.x, dz = z - c.z, rr = c.r + PLAYER_R;
@@ -3214,6 +3281,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
    *  Cada bolita sale hacia donde apunta la mira en ese momento. walking: ráfaga del recorrido a pie. */
   function fireBurst(walking) {
     if (burstLeft > 0) return;
+    if (team.active && team.ammo < 1 && !team.playerOut && !playerInZone()) { teamApi.onEvent?.('ammo-empty'); return; }
     // apuntando a un cartel o a una placa (WhatsApp, Instagram, ubicación) sale un solo tiro: con la ráfaga, cada
     // bolita que le pegara volvería a abrir la página o la ventana (en los juegos no abren nada: ahí sigue la ráfaga)
     const ud = updateAim()?.object.userData || {};
@@ -3233,6 +3301,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
 
   function shoot() {
     if (team.playerOut || playerInZone()) return;
+    if (team.active) {
+      // cada bolita de la ráfaga gasta una; sin bolitas se corta la ráfaga
+      if (team.ammo < 1) { burstLeft = 0; teamApi.onEvent?.('ammo-empty'); return; }
+      team.ammo -= 1;
+      teamApi.onEvent?.('ammo', { left: Math.floor(team.ammo) });
+    }
     if (shotCount++ === 0 && onFirstShot) onFirstShot();
     if (onShot) onShot();
 
@@ -3517,6 +3591,18 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         // recuperás la vida al llegar caminando a tu bandera (o sola a los 8 s si no estás recorriendo el campo)
         if (WALK.active ? Math.hypot(WALK.x - BASES.red.x, WALK.z - BASES.red.z) < BASE_REACH : team.outT > 8) playerBack();
       }
+      // frente al mostrador de la Tienda las bolitas se recargan solas (de a poco: se ve subir el termómetro)
+      const atShop = WALK.active && !team.playerOut && SHOP.has(WALK.x, WALK.z);
+      if (atShop && team.ammo < AMMO_MAX) {
+        const before = Math.floor(team.ammo);
+        if (!team.refilling) { team.refilling = true; teamApi.onEvent?.('refill-start'); }
+        team.ammo = Math.min(AMMO_MAX, team.ammo + AMMO_REFILL * dt);
+        if (Math.floor(team.ammo) !== before) teamApi.onEvent?.('ammo', { left: Math.floor(team.ammo) });
+        if (team.ammo >= AMMO_MAX) { team.refilling = false; teamApi.onEvent?.('reloaded'); }
+      } else if (team.refilling) {
+        team.refilling = false;
+        teamApi.onEvent?.('refill-stop');
+      }
     }
     // en pausa (el cartel de «¿Deseas salir del juego?» abierto) los jugadores de la computadora quedan quietos
     squad.update(team.paused ? 0 : dt, !team.paused && !team.playerOut && team.safe <= 0 && !playerInZone() && mode === 'home' && !tween);
@@ -3688,7 +3774,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     /** Juego en equipo (2 contra 2): arranca y termina a los jugadores de la computadora; onEvent avisa las bajas */
     team: Object.assign(teamApi, {
       async start() {
-        Object.assign(team, { playerOut: false, safe: 0, outT: 0, paused: false });
+        Object.assign(team, { playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false });
         runner.setEnabled(false);
         await squad.start();
         team.active = true;
@@ -3710,6 +3796,11 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       flagHint() {
         const v = tmpV.set(BASES.red.x - camera.position.x, 0, BASES.red.z - camera.position.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
         return { dist: Math.hypot(BASES.red.x - camera.position.x, BASES.red.z - camera.position.z), angle: Math.atan2(v.x, -v.z) };
+      },
+      /** Ídem hacia el mostrador de la Tienda, donde se recargan las bolitas (dist: metros hasta poder recargar) */
+      shopHint() {
+        const v = tmpV.set(SHOP.x - camera.position.x, 0, SHOP.z - camera.position.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
+        return { dist: Math.max(0, Math.hypot(SHOP.x - camera.position.x, SHOP.z - camera.position.z) - 0.6), angle: Math.atan2(v.x, -v.z) };
       },
     }),
     get mode() {

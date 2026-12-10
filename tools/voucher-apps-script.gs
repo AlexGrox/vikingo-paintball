@@ -20,6 +20,10 @@
      (content.json), el pedido queda en la hoja «Pedidos» con un código (PD-XXXXXX), el
      cliente recibe la confirmación y a vos te llega el pedido. La hoja «Productos» copia
      la lista de la tienda (los precios se cambian desde la web).
+   - Juego «Jugar en equipo 2 vs 2»: quien entra con Google guarda sus batallas. Al empezar se
+     pide un permiso (batalla_inicio) y al terminar (batalla_fin) se comprueba que la partida sea
+     creíble, se calculan los puntos y queda una fila en la hoja «Batallas»; la hoja «Jugadores»
+     lleva los totales de cada cuenta (batallas, ganadas, bajas, puntos, mejor puntaje).
    ========================================================================== */
 
 const CONFIG = {
@@ -47,6 +51,12 @@ const CONFIG = {
   HOJA_PRODUCTOS: 'Productos',   // copia de la tienda de la web (se actualiza sola)
   MAX_PEDIDOS_POR_DIA: 30,       // frena abusos (cada pedido envía dos e-mails)
   MAX_UNIDADES: 50,              // por producto en un pedido
+  // Juego en equipo 2 vs 2
+  HOJA_BATALLAS: 'Batallas',     // una fila por batalla de un jugador con cuenta de Google
+  HOJA_JUGADORES: 'Jugadores',   // totales por cuenta (se actualiza sola)
+  MAX_BATALLAS_POR_DIA: 60,      // por cuenta (frena abusos)
+  BATALLA_SEGUNDOS: 300,         // lo que dura una partida completa en la web
+  PUNTOS: { BAJA: 100, GANAR: 300, EMPATE: 100, ELIMINADO: -50 }, // la partida nunca da menos de 0
 };
 
 const COLUMNAS = ['Fecha', 'Código', 'E-mail', 'Premio', 'Vence', 'Aciertos', 'Segundos de juego', 'Dispositivo', 'Estado', 'Inicio de la partida', 'ID del dispositivo'];
@@ -69,6 +79,8 @@ function doPost(e) {
   if (data.action === 'claim') return out(claim(data));
   if (data.action === 'arrepentimiento') return out(arrepentimiento(data));
   if (data.action === 'pedido') return out(pedido(data));
+  if (data.action === 'batalla_inicio') return out(batallaInicio(data));
+  if (data.action === 'batalla_fin') return out(batallaFin(data));
   return out({ ok: false, error: 'Acción desconocida.' });
 }
 
@@ -106,6 +118,7 @@ function login(d) {
   if (!user) return { ok: false, error: 'No se pudo verificar tu cuenta de Google. Probá de nuevo.' };
   const sid = Utilities.getUuid();
   CacheService.getScriptCache().put('s_' + sid, user.email, 21600); // la sesión vale 6 horas
+  CacheService.getScriptCache().put('n_' + sid, user.name || '', 21600); // el nombre, para la hoja «Jugadores»
   const st = playerStatus(user.email);
   return { ok: true, sid: sid, email: user.email, name: user.name, left: st.left, nextPlay: st.nextPlay };
 }
@@ -529,6 +542,105 @@ function notifyOwner(email, code, d, test) {
   });
 }
 
+/* ---------- juego en equipo: batallas y puntajes ---------- */
+const COLUMNAS_BATALLAS = ['Fecha', 'E-mail', 'Nombre', 'Resultado', 'Bajas propias', 'Bajas de su equipo', 'Bajas del equipo azul', 'Veces eliminado', 'Duración (s)', 'Puntos'];
+const COLUMNAS_JUGADORES = ['E-mail', 'Nombre', 'Batallas', 'Ganadas', 'Perdidas', 'Empates', 'Abandonadas', 'Bajas propias', 'Veces eliminado', 'Puntos', 'Mejor puntaje', 'Primera batalla', 'Última batalla'];
+
+/** Permiso de batalla: solo con sesión de Google (sin sesión se juega igual, pero no se guarda) */
+function batallaInicio(d) {
+  const cache = CacheService.getScriptCache();
+  const email = cache.get('s_' + d.sid) || '';
+  if (!email) return { ok: false, error: 'Tu sesión venció. Volvé a entrar con Google.', relogin: true };
+  const dayKey = 'bc_' + email + '_' + fmt(new Date(), 'yyyyMMdd');
+  const count = Number(cache.get(dayKey) || 0);
+  if (count >= CONFIG.MAX_BATALLAS_POR_DIA && email !== ownerEmail()) return { ok: false, error: 'Llegaste al máximo de batallas guardadas por hoy.' };
+  cache.put(dayKey, String(count + 1), 21600);
+  const token = Utilities.getUuid();
+  cache.put('b_' + token, JSON.stringify({ at: Date.now(), email: email, name: cache.get('n_' + d.sid) || '' }), 21600);
+  return { ok: true, token: token };
+}
+
+/** Fin de la batalla: comprueba que sea creíble, calcula los puntos y la anota */
+function batallaFin(d) {
+  const cache = CacheService.getScriptCache();
+  const raw = cache.get('b_' + d.token);
+  if (!raw) return { ok: false, error: 'No se pudo guardar la batalla (el permiso venció).' };
+  cache.remove('b_' + d.token); // cada permiso sirve para una sola batalla
+  const b = JSON.parse(raw);
+  const real = (Date.now() - b.at) / 1000; // segundos que pasaron de verdad (incluye las pausas)
+  const int = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)));
+  const abandoned = !!d.abandonada;
+  if (!abandoned && real < CONFIG.BATALLA_SEGUNDOS - 25) return { ok: false, error: 'La batalla duró menos de lo normal: no se guardó.' };
+  const secs = int(d.segundos, Math.min(CONFIG.BATALLA_SEGUNDOS, Math.ceil(real) + 5));
+  // topes creíbles: el eliminado vuelve caminando a su bandera antes de poder caer de nuevo
+  // (en las pruebas, un equipo hace ~20-25 bajas en 5 minutos)
+  const teamMax = Math.ceil(secs / 6) + 2;  // 52 en una partida completa
+  const ownMax = Math.ceil(secs / 10) + 2;  // 32 en una partida completa
+  const red = int(d.rojo, teamMax);
+  const blue = int(d.azul, teamMax);
+  const own = Math.min(int(d.propias, ownMax), red); // las propias son parte de las del equipo
+  const deaths = Math.min(int(d.eliminado, ownMax), blue);
+  const result = abandoned ? 'Abandonada' : red > blue ? 'Ganada' : red < blue ? 'Perdida' : 'Empate';
+  const P = CONFIG.PUNTOS;
+  const points = abandoned ? 0 : Math.max(0, own * P.BAJA + deaths * P.ELIMINADO + (result === 'Ganada' ? P.GANAR : result === 'Empate' ? P.EMPATE : 0));
+  const now = new Date();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    getBattlesSheet().appendRow([now, cell(b.email), cell(b.name), result, own, red, blue, deaths, secs, points]);
+    const total = addToPlayer(b.email, b.name, result, own, deaths, points, now);
+    return { ok: true, puntos: points, resultado: result, total: total };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Suma la batalla a la fila de la cuenta en «Jugadores» (la crea la primera vez) */
+function addToPlayer(email, name, result, own, deaths, points, now) {
+  const sh = getPlayersSheet();
+  const n = COLUMNAS_JUGADORES.length;
+  const last = sh.getLastRow();
+  const emails = last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map((r) => String(r[0]).toLowerCase()) : [];
+  const i = emails.indexOf(email);
+  const row = i >= 0 ? sh.getRange(i + 2, 1, 1, n).getValues()[0] : [email, '', 0, 0, 0, 0, 0, 0, 0, 0, 0, now, now];
+  const num = (k) => Number(row[k]) || 0;
+  const prevBest = num(10);
+  row[1] = cell(name || row[1]);
+  row[2] = num(2) + 1;
+  row[3] = num(3) + (result === 'Ganada' ? 1 : 0);
+  row[4] = num(4) + (result === 'Perdida' ? 1 : 0);
+  row[5] = num(5) + (result === 'Empate' ? 1 : 0);
+  row[6] = num(6) + (result === 'Abandonada' ? 1 : 0);
+  row[7] = num(7) + own;
+  row[8] = num(8) + deaths;
+  row[9] = num(9) + points;
+  row[10] = Math.max(prevBest, points);
+  row[12] = now;
+  if (i >= 0) sh.getRange(i + 2, 1, 1, n).setValues([row]);
+  else sh.appendRow(row);
+  return { batallas: row[2], ganadas: row[3], puntos: row[9], mejor: row[10], record: i >= 0 && points > prevBest };
+}
+
+function getBattlesSheet() {
+  return headedSheet(CONFIG.HOJA_BATALLAS, COLUMNAS_BATALLAS, { A: 'dd/MM/yyyy HH:mm' });
+}
+function getPlayersSheet() {
+  return headedSheet(CONFIG.HOJA_JUGADORES, COLUMNAS_JUGADORES, { L: 'dd/MM/yyyy HH:mm', M: 'dd/MM/yyyy HH:mm' });
+}
+/** Hoja con encabezado en negrita y dorado (la crea si no existe) */
+function headedSheet(name, columns, formats) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  if (sh.getLastRow() === 0) {
+    sh.appendRow(columns);
+    sh.getRange(1, 1, 1, columns.length).setFontWeight('bold').setBackground('#e8b13a');
+    sh.setFrozenRows(1);
+    Object.keys(formats).forEach((col) => sh.getRange(col + ':' + col).setNumberFormat(formats[col]));
+  }
+  return sh;
+}
+
 /* ---------- utilidades ---------- */
 /** Fecha del último voucher (no de prueba) de los últimos ESPERA_DIAS que cumpla la condición */
 function lastWin(rows, match) {
@@ -622,6 +734,8 @@ function prepararHoja() {
   getRegretSheet();
   getPlaysSheet();
   getOrdersSheet();
+  getBattlesSheet();
+  getPlayersSheet();
   try { actualizarProductos(); } catch (err) { getProductsSheet(); Logger.log(err.message); }
   if (CONFIG.GOOGLE_CLIENT_ID) UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=x', { muteHttpExceptions: true }); // pide el permiso para consultar a Google
   Logger.log('Hoja lista. Avisos a: ' + (CONFIG.AVISAR_A || Session.getEffectiveUser().getEmail()));
