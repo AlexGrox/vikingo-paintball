@@ -53,14 +53,14 @@ button { font: inherit; color: inherit; }
 #home.has-scene, #home.has-scene #scene { cursor: none; }
 
 /* nombres de los carteles en HTML (encima del 3D, nítidos en celulares) */
-#board-labels { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+/* nombres de los carteles en HTML (celular): letras quemadas en la madera (se multiplican con el cartel de abajo) */
+#board-labels { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; mix-blend-mode: multiply; }
 #board-labels[hidden] { display: none; }
 .board-label {
   position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center;
   transform-origin: 50% 50%; white-space: nowrap; line-height: 1; padding-top: 0.06em;
-  font-family: 'Germania One', Impact, serif; text-transform: uppercase; color: #f6e4b6;
-  text-shadow: 0 0.05em 0 #1c1008, 0.035em 0 0 #1c1008, -0.035em 0 0 #1c1008, 0 -0.035em 0 #1c1008,
-               0.03em 0.03em 0 #1c1008, -0.03em 0.03em 0 #1c1008, 0 0.09em 0.12em rgba(0,0,0,.55);
+  font-family: 'Germania One', Impact, serif; text-transform: uppercase; color: rgb(48, 22, 10);
+  text-shadow: 0 0 0.05em rgba(110, 58, 26, .8), 0 0 0.2em rgba(150, 92, 48, .55);
 }
 body.in-section #board-labels { display: none; }
 
@@ -839,6 +839,13 @@ table.data tr:first-child .row-move .icon-btn:first-child, table.data tr:last-ch
   cursor: auto; animation: pop-in .22s cubic-bezier(.2,.9,.3,1.2);
 }
 .modal.wide { width: min(1100px, 100%); }
+.modal.has-x { position: relative; }
+.modal.has-x h2 { padding-right: 40px; }
+.modal-x {
+  position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: transparent; color: var(--text); cursor: pointer;
+}
+.modal-x:hover, .modal-x:focus-visible { color: var(--accent); background: rgba(255, 255, 255, .08); }
 @keyframes pop-in { from { transform: scale(.95); opacity: 0; } }
 .modal h2 { font-family: var(--font-display); font-weight: 400; font-size: 32px; margin: 0 0 16px; line-height: 1.1; }
 .modal .form-grid { margin-bottom: 18px; }

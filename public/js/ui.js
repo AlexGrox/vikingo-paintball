@@ -68,7 +68,7 @@ export function toast(msg, type = 'ok', ms = 2600) {
 }
 
 /* ---------- Modales ---------- */
-export function modal({ title, body, actions = [], wide = false, onClose } = {}) {
+export function modal({ title, body, actions = [], wide = false, onClose, closeButton = false } = {}) {
   const root = document.getElementById('modal-root');
   const box = el('div.modal' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
   const backdrop = el('div.modal-backdrop', {}, box);
@@ -88,6 +88,11 @@ export function modal({ title, body, actions = [], wide = false, onClose } = {})
         el('button.btn' + (a.variant ? '.' + a.variant : ''), { type: a.submit ? 'submit' : 'button', onclick: () => a.onClick && a.onClick(close) }, a.label)
       ))
     );
+  }
+  // closeButton: «X» arriba a la derecha para cerrar sin elegir ninguna opción (va al final: el foco inicial sigue en las opciones)
+  if (closeButton) {
+    box.classList.add('has-x');
+    box.append(el('button.modal-x', { type: 'button', 'aria-label': 'Cerrar', title: 'Cerrar', onclick: close }, icon('close', 22)));
   }
   root.append(backdrop);
   setTimeout(() => box.querySelector('input, textarea, select, button')?.focus(), 30);

@@ -48,6 +48,7 @@ const BACKDROP = {
   arc: 150, // grados que abarca la foto, centrada al frente; a los costados se repite en espejo (al caminar se puede girar ±86°)
   eye: 0.777, // altura relativa del horizonte en la foto (0 = arriba): las copas de los pinos quedan unos 15° sobre el horizonte y arriba se ve el cielo; el resto del bosque lo tapan el suelo y las lomas
   sunAzimuth: -150, // el sol (día claro) queda detrás de la cámara, a la izquierda: ilumina de frente los carteles y la torre, como en la foto
+  sunElevation: 32, // altura del sol (grados): bastante bajo para que se vea en el cielo al darse vuelta
 };
 const BOARD_RATIO = 2.56; // ancho/alto de los carteles
 
@@ -148,105 +149,6 @@ function woodCanvas(w, h, { planks = 4, hue = 28, light = 30, vertical = false }
     else g.fillRect(0, y0, w, 3);
   }
   return c;
-}
-
-/* Madera curtida de la torre del campo (como la foto original): troncos gris-beige con grietas verticales profundas,
-   vetas finas, nudos y manchas pardas/oxidadas. Se repite sin costuras (vertical = largo del tronco).
-   Devuelve el color y un mapa de relieve (las grietas y vetas se hunden). Usa su propio generador aleatorio
-   para no alterar la distribución del resto del escenario. */
-function weatheredWoodTextures(maxAniso) {
-  const local = mulberry32(7771);
-  const R = (a, b) => a + (b - a) * local();
-  const W = 512, H = 1024;
-  const [c, g] = makeCanvas(W, H);
-  // dibuja `fn` en la posición y también desplazada un ancho/alto: así los bordes encajan al repetir la textura
-  const wrapped = (x, y, fn) => {
-    for (const ox of [-W, 0, W]) for (const oy of [-H, 0, H]) fn(x + ox, y + oy);
-  };
-  g.fillStyle = '#7a725f';
-  g.fillRect(0, 0, W, H);
-  // manchas largas y verticales: zonas claras (secas, plateadas) y oscuras (húmedas, con tanino)
-  for (let i = 0; i < 70; i++) {
-    const x = R(0, W), y = R(0, H), rx = R(14, 60), ry = R(90, 320), k = local();
-    const col = k < 0.4 ? 'rgba(190,184,166,.2)' : k < 0.8 ? 'rgba(52,44,34,.28)' : 'rgba(150,92,48,.24)'; // claro / oscuro / pardo oxidado
-    wrapped(x, y, (px, py) => {
-      const grd = g.createRadialGradient(px, py, 0, px, py, ry);
-      grd.addColorStop(0, col);
-      grd.addColorStop(1, 'rgba(0,0,0,0)');
-      g.save();
-      g.translate(px, py);
-      g.scale(rx / ry, 1);
-      g.translate(-px, -py);
-      g.fillStyle = grd;
-      g.fillRect(px - ry, py - ry, ry * 2, ry * 2);
-      g.restore();
-    });
-  }
-  // vetas finas verticales
-  for (let i = 0; i < 700; i++) {
-    const x = R(0, W), y = R(0, H), len = R(50, 300), wob = R(0.5, 3);
-    g.strokeStyle = local() < 0.5 ? `rgba(70,60,48,${R(0.06, 0.2)})` : `rgba(226,220,204,${R(0.05, 0.14)})`;
-    g.lineWidth = R(0.6, 1.8);
-    wrapped(x, y, (px, py) => {
-      g.beginPath();
-      for (let s = 0; s <= len; s += 14) g.lineTo(px + Math.sin(s * 0.03 + i) * wob, py + s);
-      g.stroke();
-    });
-  }
-  // grietas profundas (con un reborde claro al lado: la madera se levanta)
-  const crackPath = (px, py, len, jit, seed) => {
-    const r = mulberry32(seed);
-    const pts = [[px, py]];
-    for (let s = 14; s <= len; s += 14) pts.push([px + (r() - 0.5) * jit * 2 + Math.sin(s * 0.02 + seed) * jit, py + s]);
-    return pts;
-  };
-  for (let i = 0; i < 48; i++) {
-    const x = R(0, W), y = R(0, H), len = R(80, 480), jit = R(1.5, 4.5), wd = R(1.4, 4);
-    wrapped(x, y, (px, py) => {
-      const pts = crackPath(px, py, len, jit, i * 7 + 3);
-      g.lineCap = 'round';
-      g.strokeStyle = 'rgba(214,208,192,.28)';
-      g.lineWidth = wd * 0.8;
-      g.beginPath();
-      pts.forEach(([a, b], k) => (k ? g.lineTo(a + wd * 1.1, b) : g.moveTo(a + wd * 1.1, b)));
-      g.stroke();
-      g.strokeStyle = 'rgba(24,18,12,.92)';
-      g.lineWidth = wd;
-      g.beginPath();
-      pts.forEach(([a, b], k) => (k ? g.lineTo(a, b) : g.moveTo(a, b)));
-      g.stroke();
-    });
-  }
-  // nudos
-  for (let i = 0; i < 6; i++) {
-    const x = R(30, W - 30), y = R(0, H), rx = R(7, 15), ry = rx * R(1.4, 2.2);
-    wrapped(x, y, (px, py) => {
-      for (const [k, col] of [[2.1, 'rgba(120,108,88,.35)'], [1.5, 'rgba(78,64,48,.7)'], [0.8, 'rgba(36,28,20,.9)']]) {
-        g.fillStyle = col;
-        g.beginPath();
-        g.ellipse(px, py, rx * k * 0.6, ry * k * 0.6, 0, 0, Math.PI * 2);
-        g.fill();
-      }
-    });
-  }
-  // relieve: luminosidad de la textura (grietas y vetas oscuras = hundidas)
-  const img = g.getImageData(0, 0, W, H);
-  const [bc, bg] = makeCanvas(W, H);
-  const bump = bg.createImageData(W, H);
-  for (let i = 0; i < W * H; i++) {
-    const l = img.data[i * 4] * 0.3 + img.data[i * 4 + 1] * 0.59 + img.data[i * 4 + 2] * 0.11;
-    bump.data[i * 4] = bump.data[i * 4 + 1] = bump.data[i * 4 + 2] = Math.min(255, Math.max(0, (l - 80) * 1.7));
-    bump.data[i * 4 + 3] = 255;
-  }
-  bg.putImageData(bump, 0, 0);
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  const bumpMap = new THREE.CanvasTexture(bc);
-  for (const t of [map, bumpMap]) {
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = maxAniso;
-  }
-  return { map, bumpMap };
 }
 
 /* Césped del suelo: verde con zonas más claras, más oscuras y algo secas, y grano fino de pasto visto desde arriba.
@@ -492,60 +394,104 @@ function softDotTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-/* Cartel de madera con texto grabado */
-function drawBoard(canvas, label) {
+/* Cartel de tablas con las letras quemadas en la madera.
+   Las tablas (color y relieve) se hacen en Blender: tools/torre/madera.py → models/torre/tabla_*.webp.
+   Mientras cargan se usa la madera dibujada de antes. */
+const BOARD_IMGS = { color: null, normal: null };
+function drawBoard(canvas, label, normalCanvas = null) {
   const g = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
   g.clearRect(0, 0, W, H);
-  g.drawImage(woodCanvas(W, H, { planks: 3, hue: 27, light: 31 }), 0, 0);
-  // borde quemado
-  const vg = g.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, W * 0.62);
-  vg.addColorStop(0, 'rgba(0,0,0,0)');
-  vg.addColorStop(1, 'rgba(20,8,0,.55)');
-  g.fillStyle = vg;
-  g.fillRect(0, 0, W, H);
-  g.strokeStyle = 'rgba(25,12,4,.85)';
-  g.lineWidth = 16;
-  g.strokeRect(8, 8, W - 16, H - 16);
-  // clavos
-  for (const [x, y] of [[48, 44], [W - 48, 44], [48, H - 44], [W - 48, H - 44]]) {
-    g.fillStyle = '#2a2622';
-    g.beginPath();
-    g.arc(x, y, 11, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = 'rgba(255,255,255,.35)';
-    g.beginPath();
-    g.arc(x - 3, y - 3, 4, 0, Math.PI * 2);
-    g.fill();
+  if (BOARD_IMGS.color) {
+    g.drawImage(BOARD_IMGS.color, 0, 0, W, H);
+    burnText(g, label, W, H);
+    if (normalCanvas && BOARD_IMGS.normal) engraveNormal(normalCanvas, label);
+    return;
   }
-  // texto
-  const text = (label || '').toUpperCase();
+  g.drawImage(woodCanvas(W, H, { planks: 3, hue: 27, light: 31 }), 0, 0);
+  burnText(g, label, W, H);
+}
+
+/** Tamaño de letra para que el texto ocupe como mucho el 80 % del ancho del cartel */
+function boardFont(g, text, W) {
   let size = 230;
   g.font = `${size}px "Germania One", Impact, serif`;
   while (g.measureText(text).width > W * 0.8 && size > 40) {
     size -= 6;
     g.font = `${size}px "Germania One", Impact, serif`;
   }
+  return size;
+}
+
+/** Letras quemadas a fuego: oscurecen la madera sin taparla (se sigue viendo la veta) y la chamuscan alrededor */
+function burnText(g, label, W, H) {
+  const text = (label || '').toUpperCase();
+  if (!text) return;
+  g.save();
+  const size = boardFont(g, text, W);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  const y = H / 2 + size * 0.06;
-  g.lineJoin = 'round';
-  g.lineWidth = size * 0.1;
-  g.strokeStyle = '#1c1008';
-  g.strokeText(text, W / 2, y + 4);
-  g.shadowColor = 'rgba(0,0,0,.55)';
-  g.shadowBlur = 14;
-  g.shadowOffsetY = 7;
-  g.fillStyle = '#f6e4b6';
-  g.fillText(text, W / 2, y);
+  const x = W / 2, y = H / 2 + size * 0.06;
+  g.globalCompositeOperation = 'multiply';
+  // chamuscado: solo la sombra difusa del texto (el texto se dibuja fuera del lienzo)
+  const off = W * 4;
+  g.fillStyle = '#000';
+  g.shadowOffsetX = off;
+  g.shadowColor = 'rgba(150, 92, 48, .55)';
+  g.shadowBlur = size * 0.22;
+  g.fillText(text, x - off, y);
+  g.shadowColor = 'rgba(110, 58, 26, .75)';
+  g.shadowBlur = size * 0.06;
+  g.fillText(text, x - off, y);
   g.shadowColor = 'transparent';
-  // ligero desgaste sobre el texto
-  g.globalCompositeOperation = 'source-atop';
-  for (let i = 0; i < 220; i++) {
-    g.fillStyle = `rgba(90,55,25,${R(0.08, 0.25)})`;
-    g.fillRect(R(0, W), R(0, H), R(2, 14), R(1, 3));
+  g.shadowOffsetX = 0;
+  // la quemadura: dos pasadas que multiplican el color de la madera (queda marrón casi negro, con veta)
+  g.fillStyle = 'rgb(96, 56, 34)';
+  g.fillText(text, x, y);
+  g.fillStyle = 'rgb(128, 86, 62)';
+  g.fillText(text, x, y);
+  g.restore();
+}
+
+/** Relieve del cartel: el de las tablas más las letras apenas hundidas (la quemadura se come la madera) */
+function engraveNormal(nc, label) {
+  const W = nc.width, H = nc.height;
+  const g = nc.getContext('2d', { willReadFrequently: true });
+  g.drawImage(BOARD_IMGS.normal, 0, 0, W, H);
+  const text = (label || '').toUpperCase();
+  if (!text) return;
+  const [mc, mg] = makeCanvas(W, H);
+  const size = boardFont(mg, text, W);
+  mg.textAlign = 'center';
+  mg.textBaseline = 'middle';
+  mg.fillStyle = '#000';
+  mg.fillRect(0, 0, W, H);
+  // borde suave: sombra del texto dibujado fuera del lienzo
+  mg.shadowColor = '#fff';
+  mg.shadowBlur = Math.max(2, size * 0.025);
+  mg.shadowOffsetX = W * 4;
+  mg.fillStyle = '#fff';
+  mg.fillText(text, W / 2 - W * 4, H / 2 + size * 0.06);
+  const m = mg.getImageData(0, 0, W, H).data;
+  const img = g.getImageData(0, 0, W, H);
+  const d = img.data;
+  const depth = 5; // fuerza del hundido
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const i = (y * W + x) * 4;
+      const dx = (m[i + 4] - m[i - 4]) / 255, dy = (m[i - W * 4] - m[i + W * 4]) / 255;
+      if (!dx && !dy) continue;
+      let nx = (d[i] / 255) * 2 - 1, ny = (d[i + 1] / 255) * 2 - 1, nz = (d[i + 2] / 255) * 2 - 1;
+      // la altura baja donde hay letra: el gradiente de la máscara inclina la normal hacia afuera del borde
+      nx += dx * depth * 0.5;
+      ny += dy * depth * 0.5;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      d[i] = (nx / l * 0.5 + 0.5) * 255;
+      d[i + 1] = (ny / l * 0.5 + 0.5) * 255;
+      d[i + 2] = (nz / l * 0.5 + 0.5) * 255;
+    }
   }
-  g.globalCompositeOperation = 'source-over';
+  g.putImageData(img, 0, 0);
 }
 
 /* Escudo vikingo con el logo */
@@ -1693,7 +1639,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   sun.target.position.set(0, 0, -14);
   const TO_SUN = new THREE.Vector3(); // dirección hacia el sol (la usan también los rayos de luz)
   {
-    const az = THREE.MathUtils.degToRad(BACKDROP.sunAzimuth), el = THREE.MathUtils.degToRad(46);
+    const az = THREE.MathUtils.degToRad(BACKDROP.sunAzimuth), el = THREE.MathUtils.degToRad(BACKDROP.sunElevation);
     TO_SUN.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
     sun.position.copy(sun.target.position).addScaledVector(TO_SUN, 60);
   }
@@ -1732,15 +1678,26 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = maxAniso;
-    // la foto ocupa BACKDROP.arc grados al frente y se repite en espejo hacia los costados (sin cortes):
-    // el cilindro da la vuelta completa (la unión queda detrás del jugador, donde nunca mira)
+    // la foto ocupa BACKDROP.arc grados al frente y se repite en espejo hacia los costados. El cilindro da la vuelta
+    // completa: el principio y el fin de la textura se eligen para que también se unan en espejo (sin ningún corte a
+    // la vista) y del lado contrario al sol. Con la repetición en espejo (período 2), el principio u0 y el fin
+    // u0 + turns coinciden si u0 = n - turns / 2.
     const arc = THREE.MathUtils.degToRad(BACKDROP.arc);
     const turns = (Math.PI * 2) / arc;
+    const TAU = Math.PI * 2, wrap = (a) => ((a % TAU) + TAU) % TAU;
+    const sunTheta = Math.atan2(TO_SUN.x, TO_SUN.z); // ángulo del cilindro (x = sen θ, z = cos θ) hacia el sol
+    let seam = 0, u0 = 0, far = -1;
+    for (const n of [0, 1]) {
+      const start = n - turns / 2;
+      const th = Math.PI - ((0.5 - start) / turns) * TAU; // el centro de la foto (u = 0,5) queda al frente (-z)
+      const d = Math.abs(Math.atan2(Math.sin(th - sunTheta), Math.cos(th - sunTheta)));
+      if (d > far) { far = d; seam = wrap(th); u0 = start; }
+    }
     tex.wrapS = THREE.MirroredRepeatWrapping;
     tex.repeat.x = turns;
-    tex.offset.x = 0.5 - turns / 2; // el centro de la foto, al frente
+    tex.offset.x = u0;
     const height = (BACKDROP.radius * arc) / (img.width / img.height);
-    const geo = new THREE.CylinderGeometry(BACKDROP.radius, BACKDROP.radius, height, 192, 1, true, 0, Math.PI * 2);
+    const geo = new THREE.CylinderGeometry(BACKDROP.radius, BACKDROP.radius, height, 192, 1, true, seam, Math.PI * 2);
     const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
       map: tex, side: THREE.BackSide, transparent: true, depthWrite: false, fog: false, toneMapped: false,
     }));
@@ -1749,6 +1706,32 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     mesh.renderOrder = -1; // siempre detrás de la bruma y los rayos
     scene.add(mesh);
   });
+
+  /* ----- el sol: disco amarillo brillante con resplandor, en la dirección de la luz (de ahí vienen las sombras) ----- */
+  const sunGlow = (() => {
+    const sprite = (stops, deg) => {
+      const S = 256;
+      const [c, g] = makeCanvas(S, S);
+      const grad = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+      for (const [t, col] of stops) grad.addColorStop(t, col);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, S, S);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false, fog: false, toneMapped: false, transparent: true }));
+      sp.position.copy(TO_SUN).multiplyScalar(D);
+      sp.scale.setScalar(2 * D * Math.tan(THREE.MathUtils.degToRad(deg / 2)));
+      return sp;
+    };
+    const D = 100; // más cerca que el panorama (115): se dibuja delante del cielo de la foto
+    const holder = new THREE.Group(); // acompaña a la cámara: el sol no se mueve al caminar
+    // resplandor cálido que tiñe el cielo y las nubes alrededor (unos 40°)
+    holder.add(sprite([[0, 'rgba(255,236,150,.75)'], [0.12, 'rgba(255,222,120,.5)'], [0.35, 'rgba(255,205,100,.2)'], [1, 'rgba(255,195,90,0)']], 40));
+    // disco: centro casi blanco, borde amarillo nítido (unos 3,5°) y un halo corto
+    holder.add(sprite([[0, '#fffef2'], [0.3, '#fff6c4'], [0.36, '#ffe05a'], [0.42, 'rgba(255,214,70,.75)'], [0.7, 'rgba(255,205,80,.25)'], [1, 'rgba(255,200,80,0)']], 10));
+    scene.add(holder);
+    return holder;
+  })();
 
   const solids = []; // objetos que reciben impactos
   const solid = (o) => (solids.push(o), o);
@@ -2070,17 +2053,17 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   /* Torre del campo (ícono de Vikingo): cuatro postes altos formando una torre con soportes en "X" en la base
      (atrás y a los costados), un tronco frontal del que cuelgan los carteles, travesaños arriba/costados,
      el logo colgando al frente y una escalera apoyada al frente. Las medidas se calculan en layout(). */
-  // madera curtida de la torre (textura y relieve compartidos; cada pieza tiene su copia para repetirla según su tamaño)
-  const towerWood = weatheredWoodTextures(maxAniso);
-  const towerMat = (tint) => {
-    const map = towerWood.map.clone(), bumpMap = towerWood.bumpMap.clone();
-    map.needsUpdate = bumpMap.needsUpdate = true;
-    return new THREE.MeshStandardMaterial({ map, bumpMap, bumpScale: 2.6, roughness: 0.95, metalness: 0, color: tint });
-  };
-  const postMat = towerMat(0xffffff), postBackMat = towerMat(0xdcd4c6);
-  const beamMat = towerMat(0xf3eee3), crossMat = towerMat(0xe9e1d0), crossMidMat = towerMat(0xe9e1d0);
-  const frameMat = towerMat(0xe2d8c5), braceMat = towerMat(0xd8c3a2);
-  const railMat = towerMat(0xd8c3a2), rungMat = towerMat(0xd8c3a2);
+  // madera de la torre: troncos de pino pelado hechos en Blender (tools/torre/madera.py → models/torre/).
+  // Cada pieza guarda solo cuánto se repite la textura y su tono: se dibujan todas juntas (mergeTower)
+  const TORRE = 'models/torre/';
+  const towerMat = (tint) => new THREE.MeshStandardMaterial({ map: new THREE.Texture(), bumpMap: new THREE.Texture(), color: tint });
+  // postes: madera vieja verdosa y grisácea (el tono multiplica la textura clara del tronco)
+  const postMat = towerMat(0x95aba9), postBackMat = towerMat(0x80938f);
+  // travesaño de arriba, largueros y soportes en X: del mismo tono que los postes. El travesaño bajo el logo
+  // (donde apoya la escalera) va marrón oscuro como la escalera
+  const beamMat = towerMat(0xf3eee3), crossMat = towerMat(0x95aba9), crossMidMat = towerMat(0x674a39);
+  const frameMat = towerMat(0x8a9f9c), braceMat = towerMat(0x95aba9);
+  const railMat = towerMat(0x674a39), rungMat = towerMat(0x674a39); // escalera: marrón oscuro
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1, 12).rotateZ(Math.PI / 2), beamMat);
   const postGeo = new THREE.CylinderGeometry(0.46, 0.5, 1, 14);
   const postL = new THREE.Mesh(postGeo, postMat); // postes delanteros (radio = escala X/Z)
@@ -2114,9 +2097,22 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   for (const o of towerParts) gate.add(o);
   // las piezas sueltas solo sirven de molde: se dibuja una sola pieza unida (mergeTower, al final de layout)
   for (const o of [...towerParts, ...rails, ...rungs]) o.visible = false;
-  const towerMerged = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({
-    map: towerWood.map, bumpMap: towerWood.bumpMap, bumpScale: 2.6, roughness: 0.95, metalness: 0, vertexColors: true,
-  }));
+  // mientras cargan las texturas, madera lisa del mismo tono
+  const towerMerged = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0xa88a66, roughness: 0.9, metalness: 0, vertexColors: true }));
+  const texLoader = new THREE.TextureLoader();
+  Promise.all(['tronco_color', 'tronco_normal', 'tronco_rug'].map((n) => texLoader.loadAsync(TORRE + n + '.webp')))
+    .then(([map, normalMap, roughnessMap]) => {
+      map.colorSpace = THREE.SRGBColorSpace;
+      for (const t of [map, normalMap, roughnessMap]) {
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.anisotropy = maxAniso;
+      }
+      Object.assign(towerMerged.material, { map, normalMap, roughnessMap, roughness: 1 });
+      towerMerged.material.color.set(0xffffff);
+      towerMerged.material.normalScale.set(1.2, 1.2);
+      towerMerged.material.needsUpdate = true;
+    })
+    .catch((e) => console.warn('No se pudo cargar la madera de la torre', e));
   towerMerged.castShadow = towerMerged.receiveShadow = true; // también recibe sombra (la del tronco sobre los postes, etc.)
   gate.add(solid(towerMerged));
   /** Une todas las piezas de madera de la torre y la escalera en una sola malla: cada pieza conserva su
@@ -2154,7 +2150,59 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
 
   const ropeMat = new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 1 });
   const ropeGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 6);
-  const boardGeo = new THREE.BoxGeometry(1, 1 / BOARD_RATIO, 0.05);
+  // caja provisoria hasta que carga el cartel de tablas de Blender (mismos grupos: el frente es el material 4)
+  let boardGeo = new THREE.BoxGeometry(1, 1 / BOARD_RATIO, 0.05);
+  // cantos y parte de atrás de las tablas (misma madera que el frente, sin letras)
+  const boardSideMat = new THREE.MeshStandardMaterial({ color: 0xa88a66, roughness: 0.9 });
+  const boardMats = (front) => [boardSideMat, boardSideMat, boardSideMat, boardSideMat, front, boardSideMat];
+
+  /* ---- modelos de Blender: tronco irregular (postes, travesaños, escalera) y cartel de tres tablas ---- */
+  new GLTFLoader().loadAsync(TORRE + 'torre.glb').then((gltf) => {
+    const byMat = {};
+    gltf.scene.traverse((o) => { if (o.isMesh) byMat[o.material.name] = o.geometry; });
+    const clean = (g) => {
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      return g;
+    };
+    const log = clean(byMat.tronco);
+    for (const o of [postL, postR, postBackL, postBackR]) o.geometry = log;
+    beam.geometry = log.clone().scale(0.28, 1, 0.28).rotateZ(Math.PI / 2);
+    const hLog = log.clone().rotateY(2.1).rotateZ(Math.PI / 2); // girado: así no se repiten los mismos bultos
+    crossTop.geometry = crossMid.geometry = hLog;
+    const vLog = log.clone().rotateY(4.2);
+    for (const o of [...towerFrames, ...towerBraces, ...rails]) o.geometry = vLog;
+    // cartel: el frente pasa a ser el grupo 4 y el resto el 0 (como en la caja)
+    const sign = mergeGeometries([clean(byMat.frente), clean(byMat.madera)], true);
+    sign.groups[0].materialIndex = 4;
+    sign.groups[1].materialIndex = 0;
+    boardGeo = sign;
+    for (const b of boards) b.mesh.geometry = sign;
+    for (const slot of Object.values(stations.slots)) if (slot.userData.sign) slot.userData.sign.geometry = sign;
+    layout();
+  }).catch((e) => console.warn('No se pudieron cargar la torre y los carteles de Blender', e));
+  Promise.all([loadImage(TORRE + 'tabla_color.webp'), loadImage(TORRE + 'tabla_normal.webp')]).then(([color, normal]) => {
+    if (!color || !normal) return;
+    BOARD_IMGS.color = color;
+    BOARD_IMGS.normal = normal;
+    const side = new THREE.Texture(color), sideN = new THREE.Texture(normal);
+    side.colorSpace = THREE.SRGBColorSpace;
+    side.needsUpdate = sideN.needsUpdate = true;
+    Object.assign(boardSideMat, { map: side, normalMap: sideN });
+    boardSideMat.color.set(0xffffff);
+    boardSideMat.needsUpdate = true;
+    // se vuelven a dibujar los carteles con las tablas nuevas
+    for (const b of boards) {
+      drawBoard(b.canvas, b.label, b.ncanvas);
+      b.tex.needsUpdate = b.ntex.needsUpdate = true;
+      b.front.normalMap = b.ntex;
+      b.front.needsUpdate = true;
+    }
+    if (blankTex) {
+      drawBoard(blankTex.image, '', blankNormal.image);
+      blankTex.needsUpdate = blankNormal.needsUpdate = true;
+      for (const b of boards) { b.frontBlank.normalMap = blankNormal; b.frontBlank.needsUpdate = true; }
+    }
+  });
 
   const boards = [];
   function createBoard(key) {
@@ -2167,14 +2215,20 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const tex = new THREE.CanvasTexture(cnv);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = sharpAniso; // texto del cartel siempre nítido
-    const front = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, emissive: 0xffb347, emissiveMap: tex, emissiveIntensity: 0 });
+    // relieve del frente (tablas + letras hundidas): se dibuja junto con el texto
+    const ncnv = document.createElement('canvas');
+    ncnv.width = cnv.width;
+    ncnv.height = cnv.height;
+    const ntex = new THREE.CanvasTexture(ncnv);
+    const ready = !!BOARD_IMGS.normal;
+    const front = new THREE.MeshStandardMaterial({ map: tex, normalMap: ready ? ntex : null, roughness: 0.88, emissive: 0xffb347, emissiveMap: tex, emissiveIntensity: 0 });
     // versión sin texto: cuando el nombre se dibuja en HTML encima (pantallas pequeñas)
-    const frontBlank = new THREE.MeshStandardMaterial({ map: blankBoardTex(), roughness: 0.85, emissive: 0xffb347, emissiveMap: blankBoardTex(), emissiveIntensity: 0 });
+    const frontBlank = new THREE.MeshStandardMaterial({ map: blankBoardTex(), normalMap: ready ? blankNormal : null, roughness: 0.88, emissive: 0xffb347, emissiveMap: blankBoardTex(), emissiveIntensity: 0 });
     const labelEl = document.createElement('span');
     labelEl.className = 'board-label';
     labelEl.setAttribute('aria-hidden', 'true');
     labelLayer.append(labelEl);
-    const mesh = new THREE.Mesh(boardGeo, [woodMat, woodMat, woodMat, woodMat, front, woodMat]);
+    const mesh = new THREE.Mesh(boardGeo, boardMats(front));
     const ropeN = 0.18, hN = 1 / BOARD_RATIO;
     mesh.position.y = -(ropeN + hN / 2);
     mesh.castShadow = true;
@@ -2188,7 +2242,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     }
     gate.add(pivot);
     solid(mesh);
-    const b = { key, pivot, rig, mesh, canvas: cnv, tex, front, frontBlank, labelEl, label: null, swing: 0, swingV: 0, phase: R(0, 6), hover: 0, emPerChar: 0.6 };
+    const b = { key, pivot, rig, mesh, canvas: cnv, tex, ncanvas: ncnv, ntex, front, frontBlank, labelEl, label: null, swing: 0, swingV: 0, phase: R(0, 6), hover: 0, emPerChar: 0.6 };
     boards.push(b);
     return b;
   }
@@ -2198,16 +2252,17 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   labelLayer.id = 'board-labels';
   labelLayer.hidden = true;
   canvas.after(labelLayer);
-  let blankTex = null;
+  let blankTex = null, blankNormal = null;
   function blankBoardTex() {
     if (!blankTex) {
-      const c = document.createElement('canvas');
-      c.width = 1024;
-      c.height = 400;
-      drawBoard(c, '');
+      const c = document.createElement('canvas'), nc = document.createElement('canvas');
+      c.width = nc.width = 1024;
+      c.height = nc.height = 400;
+      drawBoard(c, '', nc);
       blankTex = new THREE.CanvasTexture(c);
       blankTex.colorSpace = THREE.SRGBColorSpace;
       blankTex.anisotropy = sharpAniso;
+      blankNormal = new THREE.CanvasTexture(nc);
     }
     return blankTex;
   }
@@ -2478,12 +2533,14 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     rungs.forEach((r, i) => { r.scale.set(ladW + ladD + 0.1 * lk, lk, lk); r.position.set(0, (ladLen * (i + 1)) / (LADDER_RUNGS + 1), 0); });
     tile(railMat, ladLen, ladD);
     tile(rungMat, ladW + ladD + 0.1 * lk, ladD);
-    // nadie atraviesa la torre (entre los cuatro postes, cerrada por los soportes en X) ni la escalera
+    // nadie atraviesa la torre (entre los cuatro postes, cerrada por los soportes en X) ni la escalera. La zona
+    // bloqueada cubre los postes enteros y un margen alrededor, para que ni el cuerpo ni la marcadora rocen los troncos
     for (const c of towerBlock) colliders.splice(colliders.indexOf(c), 1);
     towerBlock.length = 0;
+    const TOWER_PAD = 0.25;
     towerBlock.push(
-      ...boxColliders(0, -DEPTH - towerD / 2, postX, towerD / 2),
-      ...boxColliders(0, (baseZ - DEPTH) / 2, (ladW + ladD) / 2 + 0.05, (baseZ + DEPTH) / 2)
+      ...boxColliders(0, -DEPTH - towerD / 2, postX + pw / 2 + TOWER_PAD, towerD / 2 + pw / 2 + TOWER_PAD),
+      ...boxColliders(0, (baseZ - DEPTH) / 2 + TOWER_PAD / 2, (ladW + ladD) / 2 + TOWER_PAD, (baseZ + DEPTH) / 2 + TOWER_PAD / 2)
     );
     colliders.push(...towerBlock);
 
@@ -2528,15 +2585,15 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       const label = c.sections[key]?.label || key;
       if (label !== b.label) {
         b.label = label;
-        drawBoard(b.canvas, label);
+        drawBoard(b.canvas, label, b.ncanvas);
         b.labelEl.textContent = label;
         b.emPerChar = textEm(label);
-        b.tex.needsUpdate = true;
+        b.tex.needsUpdate = b.ntex.needsUpdate = true;
       }
       // copia del cartel en la estación de la sección (comparte textura)
       const slot = stations.slots[key];
       if (slot && !slot.userData.sign) {
-        const sign = new THREE.Mesh(boardGeo, [woodMat, woodMat, woodMat, woodMat, b.front, woodMat]);
+        const sign = new THREE.Mesh(boardGeo, boardMats(b.front));
         sign.castShadow = true;
         slot.add(sign);
         slot.userData.sign = sign;
@@ -3134,6 +3191,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     grassUni.uTime.value = t; // viento
     if (linkKind) placeLinkTip();
     atmosphere.update(t);
+    sunGlow.position.copy(camera.position);
     runner.update(dt);
     if (team.active && !team.paused) {
       team.safe = Math.max(0, team.safe - dt);

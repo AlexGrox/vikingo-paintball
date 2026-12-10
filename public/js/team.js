@@ -233,5 +233,6 @@ function resultDialog(result, score, mine) {
       { label: 'Ir a Reservas', variant: 'ghost', onClick: (cl) => { cl(); goTo('reservas'); } },
       { label: 'Jugar otra vez', onClick: (cl) => { cl(); startGame(); } },
     ],
+    closeButton: true,
   });
 }
