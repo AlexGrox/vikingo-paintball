@@ -44,6 +44,7 @@ export function dataFiscalNode(site = store.content.site || {}, cls = '') {
 export function legalLinks({ compact = false } = {}) {
   const { site = {}, sections } = store.content;
   const items = [
+    sections.perfil && el('a', { href: '/perfil/' }, 'Mi perfil'), // batallas y soldado 3D de cada jugador (perfil.js)
     sections.privacidad && el('a', { href: '/privacidad/' }, compact ? 'Privacidad' : 'Política de privacidad'),
     sections['bases-voucher'] && site.voucherOn && el('a', { href: '/bases-voucher/' }, compact ? 'Bases del voucher' : 'Bases y condiciones del voucher'),
     sections.arrepentimiento && el('a', { href: '/arrepentimiento/' }, 'Botón de arrepentimiento'),

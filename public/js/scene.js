@@ -18,6 +18,8 @@ import { createDrum, DRUM_HEIGHT, createWoodBarrel, cardboardMaterial, thatchMat
 import { createRunner, PAINT as RUNNER_PAINT } from './runners.js';
 import { createSquad, BASES, BASE_REACH, inBaseZone } from './squad.js';
 import { buildHopper } from './hopper.js';
+import { dressFirstPerson, dressAvatar } from './avatar.js';
+import { loadSoldier } from './soldier.js';
 import { createLinks3D } from './links3d.js';
 import { screenSplat, preloadScreenSplats, floatMessage } from './screen-splats.js';
 
@@ -1167,8 +1169,9 @@ export function loadRifleTemplate() {
         muzzleZ: box.max.x - ox,
         mats: {
           // negro intenso con brillo metálico: casi sin color propio (no se ve gris a la sombra) y reflejos del sol y del cielo
-          metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 1, envMapIntensity: 1.6 }),
-          plastic: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.85, envMapIntensity: 1.4 }),
+          // nombres: avatar.js los busca para pintar el arma con los colores del perfil del jugador
+          metal: new THREE.MeshStandardMaterial({ name: 'armaMetal', vertexColors: true, roughness: 0.28, metalness: 1, envMapIntensity: 1.6 }),
+          plastic: new THREE.MeshStandardMaterial({ name: 'armaPlastico', vertexColors: true, roughness: 0.36, metalness: 0.85, envMapIntensity: 1.4 }),
           logo: logoTex && new THREE.MeshStandardMaterial({
             map: logoTex, transparent: true, roughness: 0.45, metalness: 0.15,
             polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, depthWrite: false,
@@ -2347,6 +2350,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     onOut: (who, by) => teamApi.onEvent?.('out', { team: who, by }),
     onBack: (who) => teamApi.onEvent?.('back', { team: who }),
     covers: drumSpots,
+    playerBody, // dónde está tu cuerpo (en la vista de atrás la cámara no está donde estás vos)
   });
   /** Volviste a tu bandera: recuperás la vida */
   function playerBack() {
@@ -2987,9 +2991,11 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   // se empieza con la marcadora procedural y se sustituye por el rifle en cuanto carga
   let { root: gunModel, muzzle } = buildMarker();
   gunRecoil.add(gunModel);
+  let fpAvatar = null; // colores del perfil del jugador (arma, tolva y guantes); null = los de fábrica
   loadRifleTemplate()
     .then((tpl) => {
       const real = rifleFromTemplate(tpl);
+      dressFirstPerson(real.root, fpAvatar);
       real.root.scale.copy(gunModel.scale);
       gunRecoil.remove(gunModel);
       gunRecoil.add(real.root);
@@ -3080,7 +3086,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   /* ----- recorrer el campo (modo caminar) -----
      La cámara se mueve a pie por el campo (WASD / palanca izquierda) y se gira con el ratón o la palanca derecha;
      la mira queda en el centro de la pantalla. Los obstáculos (árboles, neumáticos, empalizada…) frenan el paso. */
-  const WALK = { active: false, x: 0, z: 0, yaw: 0, pitch: 0, mx: 0, my: 0, vx: 0, vz: 0, bob: 0, aimT: 0 };
+  const WALK = { active: false, x: 0, z: 0, yaw: 0, pitch: 0, mx: 0, my: 0, vx: 0, vz: 0, bob: 0, aimT: 0, speed: 0 };
   const WALK_SPEED = 3.4; // m/s a palanca completa
   const WALK_LIMIT = 24.5; // el campo es una elipse (x/1.3, z+16): no se sale de ella
   const PLAYER_R = 0.35;
@@ -3088,6 +3094,111 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const PITCH_MIN = -0.6, PITCH_MAX = 0.5;
   const walkEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const walkApi = { onChange: null }; // la interfaz (walk.js) se entera cuando el modo termina por su cuenta
+
+  /* ----- vista y postura: en primera persona ('fp') o desde atrás de tu soldado ('tp'), y agachado -----
+     Agachado no se camina: la cámara (o tu soldado) baja detrás del tacho o la tarima y las bolas que pasan por
+     encima no te pegan. Volver a moverte te levanta (si ya venías moviéndote al agacharte, primero hay que soltar). */
+  const VIEW = { mode: 'fp', crouch: false, crouchHold: false, crouchK: 0, camDist: 0 };
+  try { if (localStorage.getItem('vp_vista') === 'tp') VIEW.mode = 'tp'; } catch { /* sin almacenamiento */ }
+  const CROUCH_DROP = 0.5; // la cámara baja 50 cm al agacharte (primera persona)
+  const COVER_NEAR = 1.8; // a esta distancia de un tacho o una tarima se ofrece agacharse (celular)
+  // cámara de la vista de atrás: por encima del hombro derecho, mirando hacia donde apunta la mira
+  const TP = { back: 2.6, side: 0.55, up: 0.28, head: 1.6, headLow: 1.0, minDist: 0.5 };
+  const tpHead = new THREE.Vector3(), tpDir = new THREE.Vector3(), tpRay = new THREE.Raycaster();
+  /** Tu soldado (con los colores de Mi perfil) para la vista de atrás */
+  const me = { s: null, holder: null, loading: null, heading: Math.PI, outT: -1, turned: false, shotAt: -1e9 };
+  const PACE_MAX = 1.15; // el paso puede ir hasta un 15 % más rápido que el natural (el resto, los pies se deslizan)
+  const AIM_HOLD = 1.5; // segundos que sigue apuntando después de disparar mientras corre
+  function loadMe() {
+    me.loading ||= loadSoldier({ ally: true, shadows: QUALITY.mobile ? 'body' : true }).then(async (s) => {
+      const h = new THREE.Group();
+      h.name = 'vos';
+      h.add(s.root);
+      h.visible = false;
+      scene.add(h);
+      s.start();
+      me.s = s;
+      me.holder = h;
+      await dressAvatar(s.root, fpAvatar);
+    }).catch((e) => { console.warn('Tu soldado no está disponible', e); });
+    return me.loading;
+  }
+  const tpOn = () => WALK.active && VIEW.mode === 'tp';
+  const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  /** Tu cuerpo para los disparos de la computadora: segmento a-b (radio r) y el punto al que apuntan.
+      En primera persona es como siempre: una esfera un poco debajo de la cámara (que baja al agacharte). */
+  const body = { a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0.34, aim: new THREE.Vector3() };
+  function playerBody() {
+    if (tpOn()) {
+      const g = terrainHeight(WALK.x, WALK.z), k = VIEW.crouchK;
+      body.a.set(WALK.x, g + 0.4, WALK.z);
+      body.b.set(WALK.x, g + 1.45 - 0.75 * k, WALK.z);
+      body.aim.set(WALK.x, g + 1.15 - 0.55 * k, WALK.z);
+      body.r = 0.3;
+    } else {
+      body.a.copy(camera.position).y -= 0.15;
+      body.b.copy(body.a).y += 0.001; // (un segmento sin largo confunde al cálculo de distancia)
+      body.aim.copy(body.a);
+      body.r = 0.34;
+    }
+    return body;
+  }
+  /** ¿Hay un tacho o una tarima al lado? */
+  function nearCover() {
+    if (!WALK.active || !team.active || team.playerOut) return false;
+    return drumSpots.some((c) => Math.hypot(c.x - WALK.x, c.z - WALK.z) < COVER_NEAR);
+  }
+  function setCrouch(on) {
+    on = !!on && WALK.active && !team.playerOut;
+    if (on === VIEW.crouch) return VIEW.crouch;
+    VIEW.crouch = on;
+    VIEW.crouchHold = on && Math.abs(WALK.mx) + Math.abs(WALK.my) > 0.05;
+    return on;
+  }
+  function setView(m) {
+    VIEW.mode = m === 'tp' ? 'tp' : 'fp';
+    try { localStorage.setItem('vp_vista', VIEW.mode); } catch { /* sin almacenamiento */ }
+    if (VIEW.mode === 'tp') loadMe();
+    pointerDirty = true;
+    return VIEW.mode;
+  }
+  /** Tu soldado sigue tu posición: corre hacia donde vas, apunta hacia la mira, se agacha y, eliminado, levanta la
+      marcadora y vuelve caminando (como los de la computadora) */
+  function updateMe(dt) {
+    const show = tpOn() && !!me.s;
+    if (me.holder) me.holder.visible = show;
+    if (!show) return;
+    const s = me.s;
+    const g = terrainHeight(WALK.x, WALK.z);
+    const speed = WALK.speed;
+    const aimYaw = WALK.yaw + Math.PI; // el soldado mira hacia +Z; la cámara, hacia −Z
+    const moveYaw = Math.atan2(WALK.vx, WALK.vz);
+    let pace = speed, aiming = false;
+    if (team.playerOut) {
+      if (me.outT < 0) { me.outT = 0; me.turned = false; s.setOut(true, 1); }
+      me.outT += dt;
+      if (!me.turned && me.outT >= s.OUT.turned) { me.turned = true; me.heading += Math.PI; } // terminó la media vuelta
+      if (me.turned && speed > 0.3) me.heading += angDiff(moveYaw, me.heading) * Math.min(1, dt * 8);
+      // vuelve caminando con la mano en alto: vos vas más rápido que el paso de caminar
+      pace = me.turned ? Math.min(speed, s.paceOf('walk') * PACE_MAX) : 0;
+    } else {
+      if (me.outT >= 0) { me.outT = -1; s.start(); }
+      // corre hacia donde va (como los de la computadora, con la marcadora baja); para atrás no se da vuelta
+      const back = speed > 0.4 && Math.abs(angDiff(moveYaw, aimYaw)) >= 1.9;
+      let want = aimYaw;
+      if (speed > 0.4 && !back) want = moveYaw;
+      me.heading += angDiff(want, me.heading) * Math.min(1, dt * 10);
+      s.crouch(VIEW.crouch);
+      // apunta quieto, agachado, yendo para atrás o al disparar (corriendo, el paso de apuntar es corto y se veía acelerado)
+      aiming = speed < 0.6 || VIEW.crouch || back || performance.now() - me.shotAt < AIM_HOLD * 1000;
+      pace = Math.min(speed, s.paceOf(aiming ? 'shoot' : 'run') * PACE_MAX);
+    }
+    me.holder.position.set(WALK.x, g - 0.03, WALK.z);
+    me.holder.rotation.y = me.heading;
+    me.holder.updateMatrixWorld(true);
+    if (!team.playerOut) s.aimAt(aimPoint, aiming);
+    s.update(dt, pace, 0.25);
+  }
 
   function centerCrosshair() {
     const r = canvas.getBoundingClientRect();
@@ -3120,17 +3231,43 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   }
   function updateWalk(dt) {
     const k = Math.min(1, dt * 9);
+    // agachado: quieto; moverte te levanta
+    const moving = Math.abs(WALK.mx) + Math.abs(WALK.my) > 0.05;
+    if (VIEW.crouch && (team.playerOut || (moving && !VIEW.crouchHold))) VIEW.crouch = false;
+    if (!moving) VIEW.crouchHold = false;
+    VIEW.crouchK += ((VIEW.crouch ? 1 : 0) - VIEW.crouchK) * Math.min(1, dt * 9);
+    const go = VIEW.crouch ? 0 : WALK_SPEED;
     const sy = Math.sin(WALK.yaw), cy = Math.cos(WALK.yaw);
     // adelante = (-sen, -cos); derecha = (cos, -sen)
-    WALK.vx += ((-sy * WALK.my + cy * WALK.mx) * WALK_SPEED - WALK.vx) * k;
-    WALK.vz += ((-cy * WALK.my - sy * WALK.mx) * WALK_SPEED - WALK.vz) * k;
+    WALK.vx += ((-sy * WALK.my + cy * WALK.mx) * go - WALK.vx) * k;
+    WALK.vz += ((-cy * WALK.my - sy * WALK.mx) * go - WALK.vz) * k;
     const [x, z] = resolveWalk(WALK.x + WALK.vx * dt, WALK.z + WALK.vz * dt);
     const speed = Math.hypot(x - WALK.x, z - WALK.z) / Math.max(dt, 1e-3);
     WALK.x = x;
     WALK.z = z;
+    WALK.speed = speed < 0.05 ? 0 : speed;
     WALK.bob += speed * dt * 2.3; // balanceo de pasos según lo recorrido
-    camera.position.set(x, HOME_POS.y + terrainHeight(x, z) + Math.sin(WALK.bob) * 0.028 * Math.min(1, speed / 2), z);
+    const g = terrainHeight(x, z);
     camera.quaternion.setFromEuler(walkEuler.set(WALK.pitch, WALK.yaw, 0, 'YXZ'));
+    if (VIEW.mode !== 'tp') {
+      camera.position.set(x, HOME_POS.y + g - CROUCH_DROP * VIEW.crouchK + Math.sin(WALK.bob) * 0.028 * Math.min(1, speed / 2), z);
+      VIEW.camDist = 0;
+      return;
+    }
+    // desde atrás: por encima del hombro derecho; si algo se mete en el medio, la cámara se acerca
+    loadMe();
+    tpHead.set(x, g + TP.head - (TP.head - TP.headLow) * VIEW.crouchK, z);
+    const from = tmpV.set(1, 0, 0).applyQuaternion(camera.quaternion).multiplyScalar(TP.side).add(tpHead);
+    tpDir.set(0, 0, 1).applyQuaternion(camera.quaternion).multiplyScalar(TP.back).add(new THREE.Vector3(0, TP.up, 0));
+    let len = tpDir.length();
+    tpDir.divideScalar(len);
+    tpRay.set(from, tpDir);
+    tpRay.far = len;
+    const block = tpRay.intersectObjects(solids, false)[0];
+    if (block) len = Math.max(TP.minDist, block.distance - 0.25);
+    camera.position.copy(from).addScaledVector(tpDir, len);
+    camera.position.y = Math.max(camera.position.y, terrainHeight(camera.position.x, camera.position.z) + 0.3);
+    VIEW.camDist = camera.position.distanceTo(tpHead);
   }
   function startWalk() {
     if (WALK.active) return true;
@@ -3138,8 +3275,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     WALK.active = true;
     WALK.x = HOME_POS.x;
     WALK.z = HOME_POS.z;
-    WALK.yaw = WALK.vx = WALK.vz = 0;
+    WALK.yaw = WALK.vx = WALK.vz = WALK.speed = 0;
     WALK.pitch = HOME_PITCH;
+    VIEW.crouch = VIEW.crouchHold = false;
+    VIEW.crouchK = 0;
+    me.heading = Math.PI;
+    if (VIEW.mode === 'tp') loadMe();
     pointer.set(0, 0);
     pointerActive = true;
     pointerDirty = true;
@@ -3157,7 +3298,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     if (!WALK.active || navigating || mode !== 'home') return;
     fireBurst(true);
   }
-  Object.defineProperty(walkApi, 'active', { get: () => WALK.active }); // (Object.assign copiaría el valor, no el getter)
+  // (Object.assign copiaría el valor, no el getter)
+  Object.defineProperty(walkApi, 'active', { get: () => WALK.active });
+  /** ¿Está agachado? */
+  Object.defineProperty(walkApi, 'crouched', { get: () => VIEW.crouch });
+  /** Vista: 'fp' (primera persona) o 'tp' (desde atrás de tu soldado); se recuerda en este navegador */
+  Object.defineProperty(walkApi, 'view', { get: () => VIEW.mode });
   Object.assign(walkApi, {
     pose: () => ({ x: WALK.x, z: WALK.z, yaw: WALK.yaw, pitch: WALK.pitch }),
     start: startWalk,
@@ -3165,6 +3311,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     halt: endWalk, // termina sin viaje de vuelta (cuando se abre una página sin cartel)
     fire: walkFire,
     setMove(x, y) { WALK.mx = clamp(x, -1, 1); WALK.my = clamp(y, -1, 1); },
+    /** Agacharse o levantarse (Ctrl o C en la PC; botón al lado de un tacho o una tarima en el celular) */
+    crouch: setCrouch,
+    toggleCrouch: () => setCrouch(!VIEW.crouch),
+    nearCover,
+    setView,
+    toggleView: () => setView(VIEW.mode === 'tp' ? 'fp' : 'tp'),
     look(dYaw, dPitch) {
       // en el juego en equipo se gira entero (tu bandera queda detrás de donde arrancás)
       WALK.yaw = team.active ? WALK.yaw + dYaw : clamp(WALK.yaw + dYaw, -YAW_MAX, YAW_MAX);
@@ -3247,7 +3399,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   function updateAim() {
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(solids, false);
-    const hit = hits.find((h) => h.distance > 1.2);
+    const hit = hits.find((h) => h.distance > (tpOn() ? VIEW.camDist + 0.6 : 1.2)); // desde atrás: no lo que queda entre la cámara y vos
     if (hit) aimPoint.copy(hit.point);
     else raycaster.ray.at(60, aimPoint);
     const ud = hit ? hit.object.userData : {};
@@ -3314,8 +3466,10 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     // la bola va en línea recta hacia donde apunta la mira, sin seguir al soldado:
     // le pega solo si en el momento en que pasa la bola el soldado está en esa línea (ver la animación de las bolas)
     const end = hit ? hit.point.clone() : raycaster.ray.at(90, new THREE.Vector3());
-    const aimFrom = raycaster.ray.origin.clone();
-    const start = muzzle.getWorldPosition(new THREE.Vector3());
+    me.shotAt = performance.now(); // tu soldado levanta la marcadora
+    const fromMe = tpOn() && me.s && me.holder.visible; // desde atrás: sale de la marcadora de tu soldado
+    const start = (fromMe ? me.s.muzzle : muzzle).getWorldPosition(new THREE.Vector3());
+    const aimFrom = fromMe ? start.clone() : raycaster.ray.origin.clone();
     const color = new THREE.Color(PAINT_COLORS[Math.floor(Math.random() * PAINT_COLORS.length)]);
     const mesh = new THREE.Mesh(ballGeo, new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.25 }));
     mesh.position.copy(start);
@@ -3575,7 +3729,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     gunPivot.quaternion.copy(curQ).slerp(tmpQ, 1 - Math.pow(0.0005, dt));
     const base = gunPivot.userData.base;
     if (base) gunPivot.position.set(base.x, base.y + Math.sin(t * 1.8) * 0.003 - gunAway * 0.45, base.z + Math.sin(t * 0.9) * 0.002 + gunAway * 0.1);
-    gunPivot.visible = gunAway < 0.97;
+    gunPivot.visible = gunAway < 0.97 && !tpOn();
+    updateMe(dt);
     stations.animate(t);
     links.update(t, dt);
     grassUni.uTime.value = t; // viento
@@ -3751,6 +3906,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
 
   const api = {
     refresh,
+    /** Colores del perfil del jugador para el arma, la tolva y los guantes de primera persona (null = de fábrica) */
+    setAvatar(a) {
+      fpAvatar = a || null;
+      dressFirstPerson(gunModel, fpAvatar);
+      if (me.s) dressAvatar(me.s.root, fpAvatar);
+    },
     /** Bloquea la navegación por carteles/enlaces (mientras corre el juego del voucher) */
     setNavLocked(v) {
       navLocked = !!v;
@@ -3794,13 +3955,15 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       /** Hacia dónde está tu bandera (para el aviso mientras estás eliminado): metros y ángulo respecto
           de hacia donde mirás (0 = adelante, positivo = a la derecha) */
       flagHint() {
-        const v = tmpV.set(BASES.red.x - camera.position.x, 0, BASES.red.z - camera.position.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
-        return { dist: Math.hypot(BASES.red.x - camera.position.x, BASES.red.z - camera.position.z), angle: Math.atan2(v.x, -v.z) };
+        const p = WALK.active ? { x: WALK.x, z: WALK.z } : camera.position;
+        const v = tmpV.set(BASES.red.x - p.x, 0, BASES.red.z - p.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
+        return { dist: Math.hypot(BASES.red.x - p.x, BASES.red.z - p.z), angle: Math.atan2(v.x, -v.z) };
       },
       /** Ídem hacia el mostrador de la Tienda, donde se recargan las bolitas (dist: metros hasta poder recargar) */
       shopHint() {
-        const v = tmpV.set(SHOP.x - camera.position.x, 0, SHOP.z - camera.position.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
-        return { dist: Math.max(0, Math.hypot(SHOP.x - camera.position.x, SHOP.z - camera.position.z) - 0.6), angle: Math.atan2(v.x, -v.z) };
+        const p = WALK.active ? { x: WALK.x, z: WALK.z } : camera.position;
+        const v = tmpV.set(SHOP.x - p.x, 0, SHOP.z - p.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
+        return { dist: Math.max(0, Math.hypot(SHOP.x - p.x, SHOP.z - p.z) - 0.6), angle: Math.atan2(v.x, -v.z) };
       },
     }),
     get mode() {

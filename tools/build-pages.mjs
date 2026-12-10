@@ -46,6 +46,8 @@ function renderBlock(b) {
       return `<p class="block-button"><a class="btn" href="${esc(b.url || '#')}">${esc(b.text || '')}</a></p>`;
     case 'gform':
       return `<div class="form-card"><h2>${esc(b.title)}</h2>${b.intro ? `<p>${esc(b.intro)}</p>` : ''}${b.url ? `<p><a class="btn" href="${esc(b.url)}">${esc(b.buttonText || 'Formulario de reserva')}</a></p>` : ''}</div>`;
+    case 'perfil':
+      return `<div class="form-card"><p>Entrá con tu cuenta de Google para ver tus batallas y puntajes del juego en equipo y armar tu soldado 3D.</p></div>`;
     case 'regret':
       return `<div class="form-card"><h2>${esc(b.title || 'Solicitar la cancelación')}</h2><p>Completá el formulario de esta página para pedir la cancelación y recibir tu código de solicitud.</p></div>`;
     case 'faq':
@@ -90,6 +92,8 @@ for (const key of [...order, ...pageOnly]) {
   const title = sec.seoTitle || `${sec.title} | ${site.name || 'Vikingo Paintball'} Córdoba`;
   const desc = sec.seoDescription || plain(sec.subtitle) || site.description || '';
   let html = setMeta(base, { title, desc, url });
+  // páginas personales (Mi perfil): que Google no las muestre
+  if (sec.noindex) html = html.replace('</head>', '  <meta name="robots" content="noindex" />\n</head>');
 
   // todas las rutas relativas (css, js, img, content.json) siguen apuntando a la raíz
   if (!html.includes('<base ')) html = html.replace('<head>', '<head>\n  <base href="/" />');
@@ -145,7 +149,7 @@ fs.writeFileSync(path.join(SITE, 'index.html'), home);
 
 /* ---------- sitemap ---------- */
 const lastmod = (content.updatedAt || new Date().toISOString()).slice(0, 10);
-const urls = ['', ...order.map((k) => `${k}/`), ...pageOnly.map((k) => `${k}/`)];
+const urls = ['', ...order.map((k) => `${k}/`), ...pageOnly.filter((k) => !content.sections[k].noindex).map((k) => `${k}/`)];
 // fotos de cada página (tarjetas, imágenes y galerías) para Google Imágenes
 const imagesOf = (u) => {
   if (!u) return ['img/og-vikingo.jpg'];

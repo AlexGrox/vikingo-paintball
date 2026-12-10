@@ -132,7 +132,7 @@ export function buildHopper({ detail = 1, side = 0 } = {}) {
   tilt.position.set(side, 0.2 + lift, -0.005);
   tilt.rotation.x = geo.TILT; // + = el frente baja
   h.add(tilt);
-  add(geo.body, new THREE.MeshStandardMaterial({ color: 0x121315, roughness: 0.42, metalness: 0.12 }), 0, 0, 0, tilt);
+  add(geo.body, new THREE.MeshStandardMaterial({ name: 'tolvaCuerpo', color: 0x121315, roughness: 0.42, metalness: 0.12 }), 0, 0, 0, tilt); // name: avatar.js le pone el color del perfil
   add(geo.lid, new THREE.MeshStandardMaterial({ color: 0x575a60, roughness: 0.55, metalness: 0.05 }), 0, 0, 0, tilt);
 
   h.traverse((o) => o.isMesh && (o.castShadow = true));

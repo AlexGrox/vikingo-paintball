@@ -1,6 +1,6 @@
 /* ==========================================================================
    Juego «Jugar en equipo» (2 contra 2) — reemplaza al botón del voucher.
-   - Vos y tu compañero (chaleco verde y brazalete rojo) contra los dos jugadores del equipo azul,
+   - Vos y tu compañero (brazalete rojo) contra los dos jugadores del equipo azul,
      en el campo en rombo con una bandera en cada punta (squad.js).
    - Un impacto elimina y suma una baja al equipo que tiró (las de tu compañero suman a tu equipo).
      El eliminado camina hasta su bandera y ahí recupera la vida; recién entonces vuelve a disparar.
@@ -16,7 +16,8 @@
 import { el, modal, toast } from './ui.js';
 import { trackEvent } from './analytics.js';
 import { floatMessage } from './screen-splats.js';
-import { accountPanel, getAccount, battleStart, battleEnd } from './cuenta.js';
+import { accountPanel, getAccount, battleStart, battleEnd, loadProfile } from './cuenta.js';
+import { openAvatarDialog } from './perfil.js';
 
 const SECONDS = 300;
 const LABEL = 'Jugar en equipo 2 vs 2';
@@ -65,18 +66,38 @@ function refresh() {
   if (btn) btn.hidden = !scene()?.team || !!game;
 }
 
+/** Cuenta de Google en el cartel de inicio: al entrar por primera vez se abre el editor del soldado */
+function introAccount() {
+  let panel = null;
+  const onEditAvatar = () => openAvatarDialog();
+  const box = el('div');
+  const mount = () => { panel = accountPanel(onLogin, { onEditAvatar }); box.replaceChildren(panel); };
+  async function onLogin(acc) {
+    if (!acc) return;
+    try {
+      const p = await loadProfile();
+      mount(); // con el apodo y el botón del soldado al día
+      if (!p.avatar && box.isConnected) openAvatarDialog({ first: true });
+    } catch (e) {
+      console.warn('Perfil no disponible', e.message);
+    }
+  }
+  mount();
+  return box;
+}
+
 function introDialog() {
   modal({
     title: LABEL,
     body: el('div.voucher-intro', {},
-      el('p', {}, 'Tu equipo es el ', el('strong.team-red', {}, 'rojo'), ': vos y tu compañero (chaleco verde, brazalete rojo y flecha roja). Juegan contra los dos jugadores del ',
+      el('p', {}, 'Tu equipo es el ', el('strong.team-red', {}, 'rojo'), ': vos y tu compañero (brazalete rojo y flecha roja). Juegan contra los dos jugadores del ',
         el('strong.team-blue', {}, 'equipo azul'), ', marcados con una flecha azul.'),
       el('p', {}, 'Cada impacto es una baja para el equipo que tiró. El eliminado tiene que volver caminando a su bandera para recuperar la vida: la tuya es la roja, detrás de donde arrancás.'),
       el('p', {}, `La partida dura ${SECONDS / 60} minutos y gana el equipo con más bajas.`),
       el('p', {}, 'Tenés 100 bolitas (abajo a la derecha). Cuando se te acaben, parate frente al mostrador de la Tienda, ', el('strong', {}, 'donde está el frasco de bolitas'),
         ' —el puesto de toldo a rayas, a la derecha del campo— y se recargan solas.'),
       el('p.help', {}, 'Movete para esquivar las bolas y cubrite detrás de los bidones, la torre y la caja. El límite del campo es el cerco de yuyos altos.'),
-      accountPanel()
+      introAccount()
     ),
     actions: [
       { label: 'Ahora no', variant: 'ghost', onClick: (cl) => cl() },
@@ -316,6 +337,7 @@ function resultDialog(result, score, mine, saved) {
     body: el('div.voucher-intro', {},
       el('p', {}, `${tally} ${own}`),
       save,
+      acc ? el('p.help', {}, 'Tus totales y tu soldado están en ', el('a', { href: '/perfil/' }, 'Mi perfil'), '.') : null,
       el('p.help', {}, '¿Querés vivirlo de verdad? Reservá tu partida en Vikingo Paintball.')
     ),
     actions: [

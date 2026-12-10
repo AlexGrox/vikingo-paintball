@@ -14,6 +14,7 @@ import { initAnalytics, trackPage, trackEvent } from './analytics.js';
 import { initTeam } from './team.js';
 import { floatMessage } from './screen-splats.js';
 import { isPageOnly, renderHomeLegal } from './legal.js';
+import { getProfile } from './cuenta.js';
 
 const $ = (s) => document.querySelector(s);
 const home = $('#home');
@@ -272,6 +273,13 @@ async function start() {
       })
     );
     home.classList.add('has-scene');
+    // el arma, la tolva y los guantes con los colores del perfil del jugador (Mi perfil), y al día si los cambia
+    const dressGun = () => {
+      const p = getProfile();
+      scene.setAvatar(p && p.avatar);
+    };
+    dressGun();
+    window.addEventListener('vp-perfil', dressGun);
     walkMode = initWalk({ scene, home, button: $('#btn-walk'), onStart: dismissWelcome }); // recorrer el campo a pie (solo durante el juego en equipo)
   } catch (e) {
     console.error('Escena 3D no disponible:', e);

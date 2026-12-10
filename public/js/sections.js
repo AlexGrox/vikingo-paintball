@@ -167,7 +167,7 @@ function inserter(blocks, index, changed, rerender) {
   trigger.addEventListener('click', () => {
     if (menu) return close();
     menu = el('div.add-menu', { role: 'menu' },
-      Object.entries(BLOCK_TYPES).map(([type, def]) =>
+      Object.entries(BLOCK_TYPES).filter(([, def]) => !def.hidden).map(([type, def]) =>
         el('button', {
           type: 'button',
           role: 'menuitem',

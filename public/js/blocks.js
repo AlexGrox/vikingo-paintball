@@ -7,6 +7,7 @@ import { store, uploadFile, sendReserva, uid } from './store.js';
 import { mediaUrl } from './media.js';
 import { renderGForm, GFORM_DEFAULT } from './gform.js';
 import { renderRegret, REGRET_DEFAULT } from './legal.js';
+import { renderPerfil } from './perfil.js';
 import { renderShop, ensureIds, stockNode } from './shop.js';
 
 /* ---------- Quill (editor de texto enriquecido), carga bajo demanda ---------- */
@@ -508,6 +509,14 @@ export const BLOCK_TYPES = {
     icon: 'form',
     create: () => structuredClone(GFORM_DEFAULT),
     render: (b, ctx) => renderGForm(b, ctx, { bindEditable, formDialog, btn }),
+  },
+
+  perfil: {
+    label: 'Mi perfil (jugadores)',
+    icon: 'form',
+    hidden: true, // va solo en la página /perfil/: no se ofrece en «Añadir bloque»
+    create: () => ({ type: 'perfil' }),
+    render: (b, ctx) => renderPerfil(b, ctx),
   },
 
   regret: {

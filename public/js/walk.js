@@ -4,7 +4,10 @@
      dos círculos: el izquierdo mueve al jugador (adelante, atrás y de costado) y el derecho
      mueve la mira: deslizar apunta, tocar dispara y dejar el dedo quieto dispara en ráfaga.
    - PC: W A S D (o la mira con el ratón) para moverse y apuntar, clic o espacio para disparar,
-     flechas para girar y Esc para salir.
+     flechas para girar, Ctrl o C para agacharse, V para cambiar la vista y Esc para salir.
+   - Vista: en primera persona o desde atrás de tu soldado (botón arriba a la izquierda; se recuerda).
+   - Agacharse: en el celular aparece el botón «Agacharse» al lado de un tacho o una tarima; en la PC, Ctrl o C
+     (se aprieta y se suelta: así no queda apretado Ctrl con la W, que en el navegador cierra la pestaña).
    El movimiento, los choques y la cámara están en scene.js (scene.walk).
    ========================================================================== */
 import { el, icon } from './ui.js';
@@ -55,10 +58,15 @@ export function initWalk({ scene, home, button, onStart }) {
   function buildUi() {
     const hint = el('p.walk-hint', { role: 'status' }, TOUCH
       ? 'Izquierda: moverte · Derecha: apuntá y tocá para disparar'
-      : 'W A S D: moverte · Mouse: apuntar · Clic: disparar · Esc: salir');
+      : 'W A S D: moverte · Mouse: apuntar · Clic: disparar · Ctrl: agacharte · V: vista · Esc: salir');
     const exit = el('button.walk-exit', { type: 'button', 'aria-label': 'Salir del recorrido', onclick: requestExit }, icon('close', 18), el('span', {}, TOUCH ? 'Salir' : 'Salir (Esc)'));
     if (exitHandler) exit.style.display = 'none'; // en la partida ya está el botón «Salir» junto al contador
-    const root = el('div.walk-ui' + (TOUCH ? '.touch' : ''), { 'aria-label': 'Controles para recorrer el campo' }, exit, hint);
+    const view = el('button.walk-view', { type: 'button', onclick: () => { walk.toggleView(); drawView(); view.blur(); } });
+    // agacharse: botón en el celular (al lado de un tacho o una tarima); en la PC, un aviso de la tecla
+    const crouch = TOUCH
+      ? el('button.walk-crouch', { type: 'button', hidden: true, onclick: () => { walk.toggleCrouch(); vibrate(10); } })
+      : el('p.walk-crouch-tip', { hidden: true });
+    const root = el('div.walk-ui' + (TOUCH ? '.touch' : ''), { 'aria-label': 'Controles para recorrer el campo' }, exit, view, crouch, hint);
     let movePad = null, aimPad = null;
     if (TOUCH) {
       movePad = el('div.walk-pad.walk-move', { 'aria-label': 'Mover', role: 'group' },
@@ -75,7 +83,32 @@ export function initWalk({ scene, home, button, onStart }) {
       bindAimPad(aimPad);
       for (const pad of [movePad, aimPad]) pad.addEventListener('contextmenu', (e) => e.preventDefault());
     }
-    return { root, hint, movePad, aimPad };
+    return { root, hint, movePad, aimPad, view, crouch };
+  }
+  /** Texto del botón de la vista */
+  function drawView() {
+    if (!ui) return;
+    const tp = walk.view === 'tp';
+    ui.view.replaceChildren(icon('eye', 18), el('span', {}, tp ? 'Vista: detrás' : 'Vista: tus ojos'),
+      TOUCH ? '' : el('span.walk-view-key', {}, tp ? '· V: ver con tus ojos' : '· V: ver desde atrás'));
+    ui.view.setAttribute('aria-label', tp ? 'Cambiar a primera persona' : 'Cambiar a la vista desde atrás de tu soldado');
+    ui.view.title = TOUCH ? '' : 'Cambiar la vista (V)';
+  }
+  /** Botón o aviso para agacharse: aparece al lado de un tacho o una tarima (y mientras estás agachado) */
+  let crouchShown = null;
+  function drawCrouch() {
+    const down = walk.crouched;
+    const key = down ? 'down' : walk.nearCover() ? 'near' : '';
+    if (key === crouchShown) return;
+    crouchShown = key;
+    ui.crouch.hidden = !key;
+    ui.crouch.classList.toggle('on', down);
+    if (TOUCH) {
+      ui.crouch.textContent = down ? 'Levantarse' : 'Agacharse';
+      ui.crouch.setAttribute('aria-pressed', String(down));
+    } else {
+      ui.crouch.textContent = down ? 'Agachado · Ctrl o moverte para levantarte' : 'Ctrl o C: agacharte';
+    }
   }
 
   function show() {
@@ -83,6 +116,8 @@ export function initWalk({ scene, home, button, onStart }) {
     onStart?.();
     trackEvent('recorrer_campo', { dispositivo: TOUCH ? 'movil' : 'pc' });
     ui = buildUi();
+    crouchShown = null;
+    drawView();
     home.append(ui.root);
     document.body.classList.add('walking');
     button.setAttribute('aria-pressed', 'true');
@@ -171,6 +206,9 @@ export function initWalk({ scene, home, button, onStart }) {
     }
     if (down && k === 'escape') { requestExit(); return; }
     if (down && k === ' ' && !e.repeat) walk.fire();
+    // agacharse: Ctrl o C (cada vez que se aprieta cambia); V cambia la vista
+    if (down && !e.repeat && (k === 'control' || k === 'c')) walk.toggleCrouch();
+    if (down && !e.repeat && k === 'v') { walk.toggleView(); drawView(); }
     if (!state.move) walk.setMove((keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0), (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0));
   }
 
@@ -185,6 +223,7 @@ export function initWalk({ scene, home, button, onStart }) {
       if (lx || ly) walk.look(lx * KEY_LOOK * dt, ly * KEY_LOOK * dt);
     }
     if (document.body.classList.contains('in-section')) { walk.halt(); return; } // se abrió una página: el recorrido termina
+    if (ui) drawCrouch();
     const a = state.aim;
     if (a && now - a.lastMove > HOLD_MS && now - state.lastFire > FIRE_EVERY) fire(now); // dedo quieto: ráfaga
   }

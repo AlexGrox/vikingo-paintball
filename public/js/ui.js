@@ -46,6 +46,7 @@ const ICONS = {
   gallery: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   sound: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
   mute: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/>',
   sort: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
@@ -80,6 +81,11 @@ export function modal({ title, body, actions = [], wide = false, onClose, closeB
   const onKey = (e) => e.key === 'Escape' && close();
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('mousedown', (e) => e.target === backdrop && close());
+  // un enlace a otra página del sitio (por ejemplo «Mi perfil») cierra la ventana: la página se abre debajo
+  box.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[href^="/"]');
+    if (a && !a.target) close();
+  });
   if (title) box.append(el('h2', {}, title));
   if (body) box.append(body);
   if (actions.length) {

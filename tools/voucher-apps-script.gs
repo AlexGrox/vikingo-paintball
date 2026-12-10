@@ -24,6 +24,9 @@
      pide un permiso (batalla_inicio) y al terminar (batalla_fin) se comprueba que la partida sea
      creíble, se calculan los puntos y queda una fila en la hoja «Batallas»; la hoja «Jugadores»
      lleva los totales de cada cuenta (batallas, ganadas, bajas, puntos, mejor puntaje).
+   - «Mi perfil» (/perfil/): quien entra con Google ve sus totales, elige un apodo y arma su soldado 3D
+     (colores de camuflaje, chaleco, máscara, guantes, borceguíes, arma y tolva). Se guardan en las
+     columnas «Apodo» y «Personaje» de la hoja «Jugadores» (acciones perfil y perfil_guardar).
    ========================================================================== */
 
 const CONFIG = {
@@ -81,6 +84,8 @@ function doPost(e) {
   if (data.action === 'pedido') return out(pedido(data));
   if (data.action === 'batalla_inicio') return out(batallaInicio(data));
   if (data.action === 'batalla_fin') return out(batallaFin(data));
+  if (data.action === 'perfil') return out(perfil(data));
+  if (data.action === 'perfil_guardar') return out(perfilGuardar(data));
   return out({ ok: false, error: 'Acción desconocida.' });
 }
 
@@ -544,7 +549,8 @@ function notifyOwner(email, code, d, test) {
 
 /* ---------- juego en equipo: batallas y puntajes ---------- */
 const COLUMNAS_BATALLAS = ['Fecha', 'E-mail', 'Nombre', 'Resultado', 'Bajas propias', 'Bajas de su equipo', 'Bajas del equipo azul', 'Veces eliminado', 'Duración (s)', 'Puntos'];
-const COLUMNAS_JUGADORES = ['E-mail', 'Nombre', 'Batallas', 'Ganadas', 'Perdidas', 'Empates', 'Abandonadas', 'Bajas propias', 'Veces eliminado', 'Puntos', 'Mejor puntaje', 'Primera batalla', 'Última batalla'];
+const COLUMNAS_JUGADORES = ['E-mail', 'Nombre', 'Batallas', 'Ganadas', 'Perdidas', 'Empates', 'Abandonadas', 'Bajas propias', 'Veces eliminado', 'Puntos', 'Mejor puntaje', 'Primera batalla', 'Última batalla', 'Apodo', 'Personaje'];
+// columnas (desde 0): 0 e-mail · 1 nombre · 2 batallas … 10 mejor puntaje · 11 primera · 12 última · 13 apodo · 14 personaje (JSON)
 
 /** Permiso de batalla: solo con sesión de Google (sin sesión se juega igual, pero no se guarda) */
 function batallaInicio(d) {
@@ -602,9 +608,9 @@ function addToPlayer(email, name, result, own, deaths, points, now) {
   const last = sh.getLastRow();
   const emails = last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map((r) => String(r[0]).toLowerCase()) : [];
   const i = emails.indexOf(email);
-  const row = i >= 0 ? sh.getRange(i + 2, 1, 1, n).getValues()[0] : [email, '', 0, 0, 0, 0, 0, 0, 0, 0, 0, now, now];
+  const row = i >= 0 ? sh.getRange(i + 2, 1, 1, n).getValues()[0] : [email, '', 0, 0, 0, 0, 0, 0, 0, 0, 0, now, now, '', ''];
   const num = (k) => Number(row[k]) || 0;
-  const prevBest = num(10);
+  const prevBest = num(10), prevBattles = num(2);
   row[1] = cell(name || row[1]);
   row[2] = num(2) + 1;
   row[3] = num(3) + (result === 'Ganada' ? 1 : 0);
@@ -615,17 +621,87 @@ function addToPlayer(email, name, result, own, deaths, points, now) {
   row[8] = num(8) + deaths;
   row[9] = num(9) + points;
   row[10] = Math.max(prevBest, points);
+  if (!(row[11] instanceof Date)) row[11] = now; // la fila pudo nacer en «Mi perfil», antes de la primera batalla
   row[12] = now;
   if (i >= 0) sh.getRange(i + 2, 1, 1, n).setValues([row]);
   else sh.appendRow(row);
-  return { batallas: row[2], ganadas: row[3], puntos: row[9], mejor: row[10], record: i >= 0 && points > prevBest };
+  return { batallas: row[2], ganadas: row[3], puntos: row[9], mejor: row[10], record: prevBattles > 0 && points > prevBest };
 }
 
 function getBattlesSheet() {
   return headedSheet(CONFIG.HOJA_BATALLAS, COLUMNAS_BATALLAS, { A: 'dd/MM/yyyy HH:mm' });
 }
 function getPlayersSheet() {
-  return headedSheet(CONFIG.HOJA_JUGADORES, COLUMNAS_JUGADORES, { L: 'dd/MM/yyyy HH:mm', M: 'dd/MM/yyyy HH:mm' });
+  const sh = headedSheet(CONFIG.HOJA_JUGADORES, COLUMNAS_JUGADORES, { L: 'dd/MM/yyyy HH:mm', M: 'dd/MM/yyyy HH:mm' });
+  // la hoja se creó antes de que existieran «Apodo» y «Personaje»: se agregan los encabezados que falten
+  const n = COLUMNAS_JUGADORES.length;
+  if (sh.getLastColumn() < n || sh.getRange(1, n).getValue() !== COLUMNAS_JUGADORES[n - 1]) {
+    sh.getRange(1, 1, 1, n).setValues([COLUMNAS_JUGADORES]).setFontWeight('bold').setBackground('#e8b13a');
+  }
+  return sh;
+}
+
+/* ---------- Mi perfil: apodo y soldado 3D ---------- */
+/** Fila de la cuenta en «Jugadores» (índice desde 0 entre los datos, o -1) y sus valores */
+function playerRow(sh, email) {
+  const n = COLUMNAS_JUGADORES.length;
+  const last = sh.getLastRow();
+  const emails = last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map((r) => String(r[0]).toLowerCase()) : [];
+  const i = emails.indexOf(email);
+  return { i: i, row: i >= 0 ? sh.getRange(i + 2, 1, 1, n).getValues()[0] : null };
+}
+
+/** Lo que muestra «Mi perfil»: nombre, apodo, soldado y totales */
+function perfil(d) {
+  const cache = CacheService.getScriptCache();
+  const email = cache.get('s_' + d.sid) || '';
+  if (!email) return { ok: false, error: 'Tu sesión venció. Volvé a entrar con Google.', relogin: true };
+  const r = playerRow(getPlayersSheet(), email).row;
+  const num = (k) => (r ? Number(r[k]) || 0 : 0);
+  let avatar = null;
+  try { avatar = r && r[14] ? JSON.parse(String(r[14])) : null; } catch (e) { avatar = null; }
+  return {
+    ok: true,
+    email: email,
+    name: cache.get('n_' + d.sid) || (r ? String(r[1]) : ''),
+    apodo: r ? String(r[13] || '') : '',
+    avatar: avatar,
+    totales: { batallas: num(2), ganadas: num(3), perdidas: num(4), empates: num(5), bajas: num(7), eliminado: num(8), puntos: num(9), mejor: num(10) },
+  };
+}
+
+/** Guarda el apodo y el soldado (solo letras, números y guiones: nada de fórmulas ni textos largos) */
+function perfilGuardar(d) {
+  const cache = CacheService.getScriptCache();
+  const email = cache.get('s_' + d.sid) || '';
+  if (!email) return { ok: false, error: 'Tu sesión venció. Volvé a entrar con Google.', relogin: true };
+  const dayKey = 'pg_' + email + '_' + fmt(new Date(), 'yyyyMMdd');
+  const count = Number(cache.get(dayKey) || 0);
+  if (count >= 100) return { ok: false, error: 'Guardaste muchas veces hoy. Probá mañana.' };
+  cache.put(dayKey, String(count + 1), 21600);
+  const apodo = String(d.apodo || '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 20);
+  const avatar = {};
+  const src = d.avatar && typeof d.avatar === 'object' ? d.avatar : {};
+  Object.keys(src).slice(0, 16).forEach((k) => {
+    if (/^[a-z]{1,12}$/.test(k) && /^[a-z0-9-]{1,16}$/.test(String(src[k]))) avatar[k] = String(src[k]);
+  });
+  const name = cache.get('n_' + d.sid) || '';
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = getPlayersSheet();
+    const p = playerRow(sh, email);
+    const json = JSON.stringify(avatar);
+    if (p.i >= 0) {
+      sh.getRange(p.i + 2, 14, 1, 2).setValues([[cell(apodo), json]]);
+      if (name && !p.row[1]) sh.getRange(p.i + 2, 2).setValue(cell(name));
+    } else {
+      sh.appendRow([email, cell(name), 0, 0, 0, 0, 0, 0, 0, 0, 0, '', '', cell(apodo), json]);
+    }
+    return { ok: true, apodo: apodo, avatar: avatar };
+  } finally {
+    lock.releaseLock();
+  }
 }
 /** Hoja con encabezado en negrita y dorado (la crea si no existe) */
 function headedSheet(name, columns, formats) {

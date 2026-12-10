@@ -123,6 +123,7 @@ function dressAlly(model, vest) {
     if (vestMat) {
       const m = vestMat.clone();
       m.map = vest;
+      m.origMap = vestMat.map; // la chaqueta con el chaleco negro (avatar.js la usa para ubicar y pintar el chaleco)
       o.material = Array.isArray(o.material) ? o.material.map((x) => (x === vestMat ? m : x)) : m;
     }
     const col = o.geometry.attributes.color;
@@ -236,8 +237,9 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
   };
   const scaleNow = () => s * root.getWorldScale(ws).y; // cm del modelo → metros del mundo
 
-  /** Avanza la animación. speed: velocidad del jugador en el mundo (m/s), para que el paso acompañe. */
-  function update(dt, speed) {
+  /** Avanza la animación. speed: velocidad del jugador en el mundo (m/s), para que el paso acompañe.
+   *  stand (opcional, 0..1): quieto, la zancada se acomoda de a poco en esa fase (tu soldado, cuando no caminás). */
+  function update(dt, speed, stand = null) {
     if (out) outT += dt;
     aimW = THREE.MathUtils.clamp(aimW + (aimOn && !out ? 1 : -1) * dt * 4, 0, 1); // ~0,25 s para apuntar
     aimYaw += (aimYawTarget - aimYaw) * Math.min(1, dt * 10);
@@ -248,7 +250,8 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
     const bw = out ? smooth(Math.min(1, outT / OUT_RAISE)) : 0;
     if (bw < 1) {
       const stride = THREE.MathUtils.lerp(CLIPS.run.stride, CLIPS.shoot.stride, w) * k;
-      phase = (phase + (dt * Math.max(0, speed)) / stride) % 1;
+      if (stand != null && speed < 0.05) phase = (phase + (((stand - phase + 1.5) % 1) - 0.5) * Math.min(1, dt * 5) + 1) % 1;
+      else phase = (phase + (dt * Math.max(0, speed)) / stride) % 1;
       set('run', (1 - bw) * (1 - cw) * (1 - w), phase * CLIPS.run.cycle);
       set('shoot', (1 - bw) * (1 - cw) * w, phase * CLIPS.shoot.cycle);
       // agachado detrás de un tacho (apuntando con el torso)
@@ -294,6 +297,8 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
     OUT: { stop: OUT_RAISE, turned: TURN_AT + TURN_DUR },
     /** Velocidad a la que camina sin que los pies patinen (m/s, con el tamaño actual) */
     walkSpeed: () => (CLIPS.walk.stride * scaleNow()) / CLIPS.walk.cycle,
+    /** Velocidad natural de cada paso ('run', 'shoot' o 'walk'): más rápido, las piernas se ven aceleradas */
+    paceOf: (clip) => (CLIPS[clip].stride * scaleNow()) / CLIPS[clip].cycle,
     /** Apuntar hacia un punto del mundo (la cámara) girando el torso; on = false vuelve a mirar al frente */
     aimAt(point, on) {
       aimOn = on;

@@ -126,8 +126,10 @@ function buildCourse(groundHeight) {
  * @param {(team:'blue'|'red', by:'blue'|'red')=>void} o.onOut  eliminaron a un jugador de la computadora (by: equipo que tiró)
  * @param {(team:'blue'|'red')=>void} [o.onBack]  un jugador de la computadora recuperó la vida en su bandera
  * @param {{x:number, z:number, gap?:number}[]} [o.covers]  tachos y tarimas detrás de los que se agachan (gap: distancia del centro)
+ * @param {() => {a:THREE.Vector3, b:THREE.Vector3, r:number, aim:THREE.Vector3}} [o.playerBody]  tu cuerpo: segmento a-b de
+ *   radio r (los impactos) y el punto al que apuntan; sin esto, una esfera un poco debajo de la cámara
  */
-export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack, covers = [] }) {
+export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack, covers = [], playerBody = null }) {
   const units = [];
   let loading = null;
   let active = false;
@@ -138,6 +140,16 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3();
   const lineRay = new THREE.Ray();
   const shots = { blue: 0, red: 0 };
+  const own = { a: new THREE.Vector3(), b: new THREE.Vector3(), r: PLAYER_R, aim: new THREE.Vector3() };
+  /** Tu cuerpo ahora (de pie, agachado, en primera persona o visto desde atrás) */
+  const player = () => {
+    if (playerBody) return playerBody();
+    own.a.copy(camera.position).y -= 0.15;
+    own.b.copy(own.a).y += 0.001;
+    own.aim.copy(own.a);
+    return own;
+  };
+  const pRay = new THREE.Vector3(), pSeg = new THREE.Vector3();
   const course = buildCourse(groundHeight);
   scene.add(course.group);
 
@@ -278,7 +290,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   function targetsOf(u, playerOn) {
     const list = [];
     for (const o of units) if (o.alive && o.team !== u.team && !inBaseZone(o.team, o.x, o.z)) list.push({ unit: o, point: chest(o, new THREE.Vector3()) });
-    if (u.team === 'blue' && playerOn) list.push({ unit: null, point: camera.position.clone().add(v1.set(0, -0.15, 0)) });
+    if (u.team === 'blue' && playerOn) list.push({ unit: null, point: player().aim.clone() });
     return list;
   }
   function think(u, playerOn) {
@@ -334,9 +346,10 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         if (h && (!hit || h.distance < hit.distance)) hit = { ...h, unit: o };
       }
       if (b.team === 'blue' && playerOn) {
-        const d = lineRay.set(b.pos, b.dir).distanceSqToPoint(camera.position);
-        const along = v3.copy(camera.position).sub(b.pos).dot(b.dir);
-        if (d < PLAYER_R * PLAYER_R && along >= 0 && along <= step && (!hit || along < hit.distance)) hit = { player: true, distance: along };
+        const pb = player();
+        const d = lineRay.set(b.pos, b.dir).distanceSqToSegment(pb.a, pb.b, pRay, pSeg);
+        const along = pRay.sub(b.pos).dot(b.dir);
+        if (d < pb.r * pb.r && along >= 0 && along <= step && (!hit || along < hit.distance)) hit = { player: true, distance: along };
         // la que pasa cerca: zumbido por el lado por donde pasa
         if (!b.whoosh && along > step && along < step + 3 && d < 2.5 * 2.5) {
           b.whoosh = true;
@@ -461,7 +474,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       else if ((u.thinkT -= dt) <= 0) { u.thinkT = 0.25; think(u, playerOn); }
       u.cool -= dt;
       if (u.target && (u.target.unit ? u.target.unit.alive : playerOn) && u.seen >= REACT[u.team]) {
-        const aim = u.target.unit ? chest(u.target.unit, u.target.point) : u.target.point.copy(camera.position).add(v1.set(0, -0.15, 0));
+        const aim = u.target.unit ? chest(u.target.unit, u.target.point) : u.target.point.copy(player().aim);
         u.s.aimAt(aim, true);
         if (u.cool <= 0 && u.s.aimReady()) {
           if (u.burst <= 0) u.burst = Math.floor(R(2, 3.99));
