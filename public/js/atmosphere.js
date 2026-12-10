@@ -1,12 +1,97 @@
 /* ==========================================================================
-   Atmósfera del bosque: bruma baja en movimiento y rayos de sol entre los árboles.
-   - Bruma: billboards verticales (instanciados) con ruido animado, que derivan con el viento
-     y se tiñen de dorado al mirar hacia el sol (dispersión a contraluz).
+   Atmósfera: nubes que pasan por el cielo con su sombra sobre el escenario, y rayos de sol entre los árboles.
+   - Nubes: una capa horizontal a CLOUD.height metros con un dibujo de ruido que avanza con el viento (misma
+     dirección que el pasto). Antes era una bruma baja entre los árboles; el usuario la pidió arriba, como nubes.
+   - Sombra de las nubes: el mismo dibujo, proyectado según la dirección del sol, baja la luz del sol en todos los
+     materiales iluminados (se agrega al cálculo de luz de three.js, ver installCloudShadows): cada sombra coincide
+     con su nube y se mueve con ella. Los materiales con onBeforeCompile propio llaman a cloudUniforms(shader).
    - Rayos: haces paralelos a la dirección del sol, con brillo aditivo que ondula; los troncos
-     que quedan delante los tapan, así que parecen colarse entre ellos.
-   Todo se coloca solo en las zonas de árboles (fuera del campo y de las estaciones).
+     que quedan delante los tapan, así que parecen colarse entre ellos. Solo en las zonas de árboles.
    ========================================================================== */
 import * as THREE from 'three';
+
+// altura de la capa (m), radio (m; hacia el borde se apagan y abajo, en el horizonte, se ve la foto del fondo),
+// viento (m/s en x y z), tamaño del dibujo (más chico = nubes más grandes), cuánto baja la luz del sol bajo una nube
+// (0..1), centro (el del campo), cobertura (densidad de dibujo desde la que hay nube y desde la que es espesa)
+export const CLOUD = { height: 55, radius: 170, wind: [2.4, 1.4], scale: 0.03, shade: 0.75, center: [0, -16], cover: [0.4, 0.55] };
+const cloudOffset = { value: new THREE.Vector2() }; // cuánto avanzó el viento (m); lo comparten todos los materiales
+
+/** Dibujo de las nubes en GLSL, en un punto del plano de las nubes: cloudBase(xz) es el dibujo grueso (0..1, el que
+ *  da la sombra) y cloudDensity(xz) lo que se ve (con detalle en los bordes y apagado hacia el borde de la capa) */
+const CLOUD_NOISE = /* glsl */ `
+  uniform vec2 uCloudOff;
+  float cloudHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float cloudNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(cloudHash(i), cloudHash(i + vec2(1.0, 0.0)), u.x), mix(cloudHash(i + vec2(0.0, 1.0)), cloudHash(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+  float cloudBase(vec2 xz) {
+    vec2 p = (xz - uCloudOff) * ${CLOUD.scale.toFixed(4)};
+    return 0.65 * cloudNoise(p) + 0.35 * cloudNoise(p * 2.13 + vec2(7.1, 3.7));
+  }
+  float cloudDensity(vec2 xz) {
+    // detalle de los bordes (se mueve un poco más rápido: las nubes cambian de forma al avanzar)
+    vec2 q = (xz - uCloudOff * 1.25) * ${(CLOUD.scale * 4.7).toFixed(4)};
+    float det = cloudNoise(q) * 0.65 + cloudNoise(q * 2.3 + 4.0) * 0.35;
+    float dens = smoothstep(${CLOUD.cover[0].toFixed(2)}, ${CLOUD.cover[1].toFixed(2)}, cloudBase(xz) + (det - 0.5) * 0.22);
+    float edge = 1.0 - smoothstep(${(CLOUD.radius * 0.65).toFixed(1)}, ${(CLOUD.radius * 0.97).toFixed(1)}, distance(xz, vec2(${CLOUD.center[0].toFixed(1)}, ${CLOUD.center[1].toFixed(1)})));
+    return dens * edge;
+  }
+`;
+
+/** Para materiales con onBeforeCompile propio (el del prototipo queda tapado): les da el avance del viento */
+export function cloudUniforms(shader) {
+  shader.uniforms.uCloudOff = cloudOffset;
+}
+
+let cloudShadowsInstalled = false;
+/** Agrega la sombra de las nubes a la luz del sol de todos los materiales de three.js (antes de compilar ninguno).
+ *  Solo afecta a la luz que da sombra (el sol), no al relleno ni a la luz del cielo. */
+export function installCloudShadows(toSun) {
+  if (cloudShadowsInstalled) return;
+  cloudShadowsInstalled = true;
+  const t = toSun.clone().normalize();
+  const k = (v) => v.toFixed(5);
+  THREE.ShaderChunk.lights_pars_begin = CLOUD_NOISE + /* glsl */ `
+  // densidad de nube entre un punto (en coordenadas del mundo) y el sol
+  float cloudShadow(vec3 w) {
+    vec2 xz = w.xz + vec2(${k(t.x / t.y)}, ${k(t.z / t.y)}) * (${CLOUD.height.toFixed(1)} - w.y);
+    return smoothstep(${(CLOUD.cover[0] + 0.02).toFixed(2)}, ${CLOUD.cover[1].toFixed(2)}, cloudBase(xz));
+  }
+` + THREE.ShaderChunk.lights_pars_begin;
+  // (la línea de la sombra del sol; la de los reflectores es parecida pero usa spotShadowMap)
+  const shadowLine = /(directLight\.color \*= \( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap\[ i \][^;]*;)/;
+  if (!shadowLine.test(THREE.ShaderChunk.lights_fragment_begin)) { console.warn('Sombra de nubes: no se encontró la luz del sol'); return; }
+  THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(shadowLine,
+    // posición en el mundo: cámara + la posición de la vista girada al revés (la vista no tiene escala)
+    `$1\n\t\tdirectLight.color *= 1.0 - ${CLOUD.shade.toFixed(2)} * cloudShadow( cameraPosition + ( vec4( geometryPosition, 0.0 ) * viewMatrix ).xyz );`);
+  const plain = THREE.Material.prototype.onBeforeCompile;
+  THREE.Material.prototype.onBeforeCompile = function (shader, renderer) {
+    plain.call(this, shader, renderer);
+    cloudUniforms(shader);
+  };
+}
+
+/** El sol (sprites del disco, resplandor y rayos) se apaga cuando una nube pasa delante: en el vertex shader se mira
+ *  la densidad de nube en la dirección de su centro, con el mismo dibujo que las nubes que se ven.
+ *  strength: cuánto se apaga con una nube espesa (0..1). */
+export function cloudOccludes(spriteMaterial, strength) {
+  spriteMaterial.onBeforeCompile = (shader) => {
+    cloudUniforms(shader);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\n' + CLOUD_NOISE + '\nvarying float vOcc;')
+      .replace('void main() {', `void main() {
+        vec3 sunC = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+        vec3 dirC = normalize( sunC - cameraPosition );
+        vec2 hitC = cameraPosition.xz + dirC.xz * ( ( ${CLOUD.height.toFixed(1)} - cameraPosition.y ) / max( dirC.y, 0.05 ) );
+        vOcc = cloudDensity( hitC );`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vOcc;')
+      .replace('#include <opaque_fragment>', `diffuseColor.a *= 1.0 - vOcc * ${strength.toFixed(2)};\n#include <opaque_fragment>`);
+  };
+  spriteMaterial.customProgramCacheKey = () => 'sol-' + strength.toFixed(2);
+}
 
 const NOISE_GLSL = /* glsl */ `
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -29,7 +114,7 @@ const NOISE_GLSL = /* glsl */ `
  * @param {(x:number,z:number)=>boolean} o.isClear  true si el punto está en el campo o en una estación
  * @param {()=>number} o.rand        aleatorio reproducible 0..1
  */
-export function createAtmosphere({ scene, toSun, isClear, rand, groundHeight = () => 0, mistCount = 80, rayCount = 42, detailed = true }) {
+export function createAtmosphere({ scene, toSun, isClear, rand, groundHeight = () => 0, rayCount = 42 }) {
   const R = (a, b) => a + (b - a) * rand();
   const uniforms = {
     uTime: { value: 0 },
@@ -47,82 +132,49 @@ export function createAtmosphere({ scene, toSun, isClear, rand, groundHeight = (
     return [R(-60, 60), R(-90, -60)];
   }
 
-  /* ------------------------------------------------------------------ bruma */
-  const MIST = 80;
-  const mistMat = new THREE.ShaderMaterial({
+  /* ------------------------------------------------------------------ nubes */
+  // (la bruma baja que había antes sacaba estos números al azar: se siguen sacando para que los rayos de sol y el
+  // resto del escenario queden donde estaban)
+  for (let i = 0; i < 80; i++) { forestPoint(5); R(13, 24); R(6, 11); }
+  const sunDir = toSun.clone().normalize();
+  const cloudMat = new THREE.ShaderMaterial({
     uniforms: {
-      ...uniforms,
-      // día claro: bruma blanca azulada, apenas cálida hacia el sol
-      uColor: { value: new THREE.Color(0xdbe7ea) },
-      uSunColor: { value: new THREE.Color(0xfff6df) },
-      uOpacity: { value: 0.85 },
+      uCloudOff: cloudOffset,
+      uToSun: { value: sunDir },
     },
     vertexShader: /* glsl */ `
-      uniform float uTime;
-      varying vec2 vUv;
-      varying float vSeed;
       varying vec3 vWorld;
       void main() {
-        vUv = uv;
-        vec3 center = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-        float sx = length(instanceMatrix[0].xyz);
-        float sy = length(instanceMatrix[1].xyz);
-        vSeed = fract(sin(dot(center.xz, vec2(12.9898, 78.233))) * 43758.5453);
-        // deriva lenta con el viento
-        center.x += sin(uTime * 0.045 + vSeed * 6.283) * 6.0;
-        center.z += cos(uTime * 0.037 + vSeed * 9.0) * 3.5;
-        center.y += sin(uTime * 0.11 + vSeed * 4.0) * 0.35;
-        // billboard cilíndrico: siempre de cara a la cámara pero vertical
-        vec3 right = normalize(vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]));
-        vec3 world = center + right * position.x * sx + vec3(0.0, 1.0, 0.0) * position.y * sy;
-        vWorld = world;
-        gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vWorld = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform vec3 uColor;
-      uniform vec3 uSunColor;
       uniform vec3 uToSun;
-      uniform float uOpacity;
-      varying vec2 vUv;
-      varying float vSeed;
       varying vec3 vWorld;
-      ${NOISE_GLSL}
+      ${CLOUD_NOISE}
       void main() {
-        vec2 p = vUv - 0.5;
-        float r = length(p * vec2(1.0, 1.5));
-        float shape = smoothstep(0.5, 0.08, r);
-        float ground = smoothstep(0.0, 0.32, vUv.y);           // sin línea dura contra el suelo
-        vec2 q = vUv * vec2(2.6, 1.6) + vec2(vSeed * 13.0 + uTime * 0.035, uTime * 0.012);
-        ${detailed ? 'float n = fbm(q + fbm(q * 1.7 - uTime * 0.02));  // remolinos internos' : 'float n = fbm(q + vec2(sin(uTime * 0.05 + vSeed * 6.0), 0.0) * 0.6); // versión ligera'}
-        float a = shape * ground * smoothstep(0.22, 0.72, n);
-        // dispersión: mirando hacia el sol la bruma brilla dorada
+        float dens = cloudDensity(vWorld.xz);
+        // blancas, con la panza gris donde son más espesas, y con el borde iluminado del lado del sol
         vec3 V = normalize(vWorld - cameraPosition);
-        float scatter = pow(max(dot(V, uToSun), 0.0), 3.0);
-        vec3 col = mix(uColor, uSunColor, 0.2 + 0.8 * scatter);
-        // desvanecer de cerca (no tapar la cámara) y muy lejos (se funde con la niebla)
-        float d = distance(vWorld, cameraPosition);
-        float fade = smoothstep(4.0, 14.0, d) * (1.0 - smoothstep(85.0, 125.0, d));
-        gl_FragColor = vec4(col, a * uOpacity * (0.55 + 0.9 * scatter) * fade);
+        float sunSide = pow(max(dot(V, uToSun), 0.0), 4.0);
+        float thick = smoothstep(${(CLOUD.cover[1] - 0.02).toFixed(2)}, ${(CLOUD.cover[1] + 0.25).toFixed(2)}, cloudBase(vWorld.xz));
+        vec3 col = mix(vec3(1.0), vec3(0.7, 0.73, 0.79), thick * 0.85);
+        col = mix(col, vec3(1.0, 0.99, 0.95), sunSide * (1.0 - thick * 0.6) * 0.7);
+        gl_FragColor = vec4(col * 1.05, dens);
       }
     `,
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    fog: false,
   });
-  const mist = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mistMat, MIST);
-  const m = new THREE.Matrix4();
-  for (let i = 0; i < MIST; i++) {
-    const [x, z] = forestPoint(5);
-    const w = R(13, 24), h = R(6, 11);
-    m.makeScale(w, h, 1).setPosition(x, groundHeight(x, z) + h * 0.42, z);
-    mist.setMatrixAt(i, m);
-  }
-  mist.count = Math.min(MIST, mistCount); // se generan todas (misma distribución) y se dibujan las indicadas
-  mist.frustumCulled = false; // los vértices se recolocan en el shader
-  mist.renderOrder = 1;
-  scene.add(mist);
+  const clouds = new THREE.Mesh(new THREE.CircleGeometry(CLOUD.radius, 72).rotateX(Math.PI / 2), cloudMat);
+  clouds.position.set(CLOUD.center[0], CLOUD.height, CLOUD.center[1]);
+  clouds.frustumCulled = false;
+  clouds.renderOrder = 1; // después de la foto del fondo
+  scene.add(clouds);
 
   /* ------------------------------------------------------------------ rayos de sol */
   const RAYS = 42;
@@ -185,6 +237,7 @@ export function createAtmosphere({ scene, toSun, isClear, rand, groundHeight = (
     side: THREE.DoubleSide,
   });
   const rays = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), rayMat, RAYS);
+  const m = new THREE.Matrix4();
   const up = toSun.clone().normalize();
   for (let i = 0; i < RAYS; i++) {
     const [gx, gz] = forestPoint(3);
@@ -202,6 +255,7 @@ export function createAtmosphere({ scene, toSun, isClear, rand, groundHeight = (
   return {
     update(t) {
       uniforms.uTime.value = t;
+      cloudOffset.value.set(t * CLOUD.wind[0], t * CLOUD.wind[1]); // las nubes (y sus sombras) avanzan con el viento
     },
   };
 }

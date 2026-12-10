@@ -12,7 +12,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { toCreasedNormals, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { playShot, playSplat, playWood } from './audio.js';
-import { createAtmosphere } from './atmosphere.js';
+import { createAtmosphere, installCloudShadows, cloudUniforms, cloudOccludes } from './atmosphere.js';
 import { mediaUrl } from './media.js';
 import { createDrum, DRUM_HEIGHT, createWoodBarrel, cardboardMaterial, thatchMaterial } from './props.js';
 import { createRunner, PAINT as RUNNER_PAINT } from './runners.js';
@@ -39,9 +39,9 @@ const IS_MOBILE = (typeof matchMedia === 'function' && matchMedia('(pointer: coa
   || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 export const QUALITY = IS_MOBILE
   ? { mobile: true, pixelRatio: 1.5, minPixelRatio: 1, antialias: true, shadowSize: 1024, softShadows: false,
-      shadowEvery: 3, mist: 26, rays: 20, mistDetail: false, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4, grass: 1500 }
+      shadowEvery: 3, rays: 20, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4, grass: 1500 }
   : { mobile: false, pixelRatio: 2, minPixelRatio: 1, antialias: true, shadowSize: 2048, softShadows: true,
-      shadowEvery: 2, mist: 80, rays: 42, mistDetail: true, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10, grass: 6000 };
+      shadowEvery: 2, rays: 42, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10, grass: 6000 };
 // Fondo fotográfico del escenario (public/img/fondo-pinos.webp: pinar con cielo, foto de Pexels 22504409 con el cielo
 // prolongado hacia arriba —espejo suavizado y más azul— para que, al mirar hacia arriba al caminar, no se vea el borde de la foto)
 const BACKDROP = {
@@ -1263,7 +1263,8 @@ const inClearZone = (x, z, pad = 0) => CLEAR_ZONES.some(([cx, cz, r]) => Math.hy
 // unidades que la elipse del campo, que termina en 27) y de qué tamaño
 const TREE_GLB = 'models/arbol/arbol.glb';
 // light: aclara el material simple (no recibe la luz ambiente del entorno como el del archivo)
-const TREES = { desktop: 22, mobile: 14, ring: 31, spread: 5, scale: [0.6, 0.85], light: 1.35 };
+// height: alto del modelo (m, antes de achicarlo); sway: cuánto se mueve la copa con el viento (m)
+const TREES = { desktop: 22, mobile: 14, ring: 31, spread: 5, scale: [0.6, 0.85], light: 1.35, height: 19.7, sway: 0.8 };
 // cerco de pasto alto en el borde del campo (justo afuera de donde se puede caminar): en filas (cuántas en PC y en
 // celular), una mata cada `gap` metros; deja abierta la entrada al Ranking
 const HEDGE_TEX = 'models/pasto/pasto.webp';
@@ -1290,9 +1291,29 @@ function terrainHeight(x, z) {
  *  normal en el revés de cada lámina y esa cara queda iluminada como desde abajo (casi negra). Se deja la normal
  *  que trae el modelo (hacia arriba y afuera de la copa), igual de los dos lados. */
 function foliageNormals(shader) {
+  cloudUniforms(shader); // (el onBeforeCompile propio tapa el que agrega la sombra de las nubes)
   shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
     '#include <normal_fragment_begin>\n#ifdef DOUBLE_SIDED\n\tnormal *= faceDirection;\n#endif');
 }
+
+/** Viento compartido por el pasto, los yuyos y los árboles (solo en el vertex shader: casi no cuesta nada).
+ *  windGust(p): fuerza del viento en un punto del suelo. Ráfagas que cruzan el escenario en la dirección del viento,
+ *  con una intensidad que sube y baja sin ritmo fijo (sumas de ondas lentas de períodos distintos).
+ *  windToLocal(w): pasa un desplazamiento del mundo (m) al espacio de cada instancia (InstancedMesh con giro y escala). */
+const WIND_GLSL = `
+  uniform float uTime;
+  uniform float uWind;
+  const vec3 WIND_DIR = vec3( 0.85, 0.0, 0.5 ); // igual que el avance de las nubes
+  float windGust( vec2 p ) {
+    float wave = 0.5 + 0.5 * sin( uTime * 0.55 + p.x * 0.045 - p.y * 0.035 );
+    float swell = 0.55 + 0.25 * sin( uTime * 0.173 + p.x * 0.011 ) + 0.2 * sin( uTime * 0.071 - p.y * 0.017 + 1.3 );
+    return 0.12 + wave * swell * 1.3;
+  }
+  vec3 windToLocal( vec3 w ) {
+    vec3 c0 = instanceMatrix[0].xyz, c1 = instanceMatrix[1].xyz, c2 = instanceMatrix[2].xyz;
+    return vec3( dot( c0, w ) / dot( c0, c0 ), dot( c1, w ) / dot( c1, c1 ), dot( c2, w ) / dot( c2, c2 ) );
+  }
+`;
 
 function canvasTex(c, aniso = 4) {
   const t = new THREE.CanvasTexture(c);
@@ -1781,6 +1802,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     TO_SUN.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
     sun.position.copy(sun.target.position).addScaledVector(TO_SUN, 60);
   }
+  installCloudShadows(TO_SUN); // la sombra de las nubes que pasan (antes de compilar cualquier material)
   sun.castShadow = true;
   sun.shadow.mapSize.set(QUALITY.shadowSize, QUALITY.shadowSize);
   Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 140 });
@@ -1845,28 +1867,59 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     scene.add(mesh);
   });
 
-  /* ----- el sol: disco amarillo brillante con resplandor, en la dirección de la luz (de ahí vienen las sombras) ----- */
+  /* ----- el sol: disco blanco con resplandor y rayos, en la dirección de la luz (de ahí vienen las sombras); se apaga cuando pasa una nube ----- */
   const sunGlow = (() => {
-    const sprite = (stops, deg) => {
-      const S = 256;
+    const sprite = (draw, deg, { additive = false, occlusion = 1 } = {}) => {
+      const S = 512;
       const [c, g] = makeCanvas(S, S);
-      const grad = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-      for (const [t, col] of stops) grad.addColorStop(t, col);
-      g.fillStyle = grad;
-      g.fillRect(0, 0, S, S);
+      draw(g, S);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false, fog: false, toneMapped: false, transparent: true }));
+      const mat = new THREE.SpriteMaterial({
+        map: tex, depthWrite: false, fog: false, toneMapped: false, transparent: true,
+        blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      });
+      cloudOccludes(mat, occlusion); // se apaga cuando una nube pasa delante
+      const sp = new THREE.Sprite(mat);
       sp.position.copy(TO_SUN).multiplyScalar(D);
       sp.scale.setScalar(2 * D * Math.tan(THREE.MathUtils.degToRad(deg / 2)));
       return sp;
     };
+    const radial = (stops) => (g, S) => {
+      const grad = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+      for (const [t, col] of stops) grad.addColorStop(t, col);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, S, S);
+    };
+    // rayos: haces finos de largo y ancho distintos que salen del centro y se desvanecen hacia afuera
+    const rays = (g, S) => {
+      const rr = mulberry32(7);
+      g.translate(S / 2, S / 2);
+      for (let i = 0; i < 26; i++) {
+        const a = (i / 26) * Math.PI * 2 + (rr() - 0.5) * 0.2;
+        const len = (S / 2) * (0.5 + rr() * 0.5), w = 0.014 + rr() * 0.032; // medio ancho (radianes)
+        const grad = g.createRadialGradient(0, 0, 0, 0, 0, len);
+        grad.addColorStop(0, `rgba(255,255,250,${0.75 + rr() * 0.25})`);
+        grad.addColorStop(0.4, 'rgba(255,252,235,0.35)');
+        grad.addColorStop(1, 'rgba(255,250,230,0)');
+        g.fillStyle = grad;
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.arc(0, 0, len, a - w, a + w);
+        g.closePath();
+        g.fill();
+      }
+    };
     const D = 100; // más cerca que el panorama (115): se dibuja delante del cielo de la foto
     const holder = new THREE.Group(); // acompaña a la cámara: el sol no se mueve al caminar
-    // resplandor cálido que tiñe el cielo y las nubes alrededor (unos 40°)
-    holder.add(sprite([[0, 'rgba(255,236,150,.75)'], [0.12, 'rgba(255,222,120,.5)'], [0.35, 'rgba(255,205,100,.2)'], [1, 'rgba(255,195,90,0)']], 40));
-    // disco: centro casi blanco, borde amarillo nítido (unos 3,5°) y un halo corto
-    holder.add(sprite([[0, '#fffef2'], [0.3, '#fff6c4'], [0.36, '#ffe05a'], [0.42, 'rgba(255,214,70,.75)'], [0.7, 'rgba(255,205,80,.25)'], [1, 'rgba(255,200,80,0)']], 10));
+    // resplandor blanco que aclara el cielo alrededor (unos 40°)
+    holder.add(sprite(radial([[0, 'rgba(255,255,245,.8)'], [0.12, 'rgba(255,252,232,.5)'], [0.35, 'rgba(255,248,220,.18)'], [1, 'rgba(255,245,215,0)']]), 40, { additive: true, occlusion: 0.9 }));
+    // rayos que salen del sol (unos 44°), giran muy despacio
+    const raySprite = sprite(rays, 44, { additive: true, occlusion: 1 });
+    holder.add(raySprite);
+    // disco: blanco, con un borde apenas cálido y un halo corto (unos 3,5°)
+    holder.add(sprite(radial([[0, '#ffffff'], [0.3, '#ffffff'], [0.36, '#fffbe8'], [0.42, 'rgba(255,248,215,.8)'], [0.7, 'rgba(255,245,210,.25)'], [1, 'rgba(255,240,200,0)']]), 10, { occlusion: 0.8 }));
+    holder.userData.rays = raySprite;
     scene.add(holder);
     return holder;
   })();
@@ -2108,7 +2161,26 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         // hojas: recorte nítido en vez de transparencia (sin problemas de orden al dibujar, y con sombra de cada hoja)
         ? new THREE.MeshLambertMaterial({ map: src.map, alphaTest: 0.45, side: THREE.DoubleSide, color: new THREE.Color().setScalar(TREES.light) })
         : new THREE.MeshLambertMaterial({ map: src.map, normalMap: QUALITY.mobile ? null : src.normalMap, color: new THREE.Color().setScalar(TREES.light) });
-      if (leaves) mat.onBeforeCompile = foliageNormals;
+      // se balancean con el viento: la copa se mueve y la base no (el modelo mide TREES.height m); las hojas, además,
+      // tiemblan un poco. Mismo desplazamiento para tronco y hojas: las hojas no se separan de las ramas
+      mat.onBeforeCompile = (shader) => {
+        if (leaves) foliageNormals(shader);
+        else cloudUniforms(shader);
+        shader.uniforms.uTime = grassUni.uTime;
+        shader.uniforms.uWind = grassUni.uWind;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\n' + WIND_GLSL)
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+            vec2 iw = vec2( instanceMatrix[3][0], instanceMatrix[3][2] );
+            float g = windGust( iw );
+            float hy = clamp( position.y / ${TREES.height.toFixed(1)}, 0.0, 1.0 );
+            float sway = ( g * 0.8 + sin( uTime * 0.9 + iw.x * 0.7 + iw.y * 0.3 ) * 0.3 * g ) * hy * hy * uWind * ${TREES.sway.toFixed(2)};
+            vec3 windW = WIND_DIR * sway;
+            ${leaves ? `float fl = sin( uTime * 5.3 + dot( position, vec3( 1.7, 2.3, 1.1 ) ) ) * 0.06 * g * hy * uWind;
+            windW += vec3( fl * 0.5, fl, fl * 0.4 );` : ''}
+            transformed += windToLocal( windW );`);
+      };
+      mat.customProgramCacheKey = () => (leaves ? 'arbol-hojas' : 'arbol-corteza');
       src.dispose();
       // sin sombra propia: calcularla obliga a dibujar otra vez todas las hojas y era lo que más costaba (unos 3-4 ms
       // por imagen en una notebook); los árboles quedan afuera del campo y casi no se nota
@@ -2127,18 +2199,17 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     card.dispose();
     const mat = new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide, color: new THREE.Color(...HEDGE.tint) });
     mat.onBeforeCompile = (shader) => {
+      cloudUniforms(shader);
       shader.uniforms.uTime = grassUni.uTime;
       shader.uniforms.uWind = grassUni.uWind;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;')
+        .replace('#include <common>', '#include <common>\n' + WIND_GLSL)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vec2 iw = vec2( instanceMatrix[3][0], instanceMatrix[3][2] );
-          float gust = 0.55 + 0.45 * sin( uTime * 0.55 + iw.x * 0.045 - iw.y * 0.035 );
+          float gust = windGust( iw );
           float wob = sin( uTime * 1.7 + iw.x * 0.31 + iw.y * 0.23 ) * 0.6 + sin( uTime * 3.6 + iw.x * 0.83 - iw.y * 0.57 ) * 0.25;
           float h = uv.y; // 0 en la base, 1 en la punta
-          vec3 windW = vec3( 0.85, 0.0, 0.5 ) * ( gust * 0.75 + wob * gust * 0.5 ) * h * h * uWind * 0.22;
-          vec3 c0 = instanceMatrix[0].xyz, c1 = instanceMatrix[1].xyz, c2 = instanceMatrix[2].xyz;
-          transformed += vec3( dot( c0, windW ) / dot( c0, c0 ), dot( c1, windW ) / dot( c1, c1 ), dot( c2, windW ) / dot( c2, c2 ) );`);
+          transformed += windToLocal( WIND_DIR * ( gust * 0.75 + wob * gust * 0.5 ) * h * h * uWind * 0.22 );`);
       // como el pasto del suelo: se ilumina como una superficie horizontal, mire hacia donde mire cada lámina
       shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
         '#include <normal_fragment_begin>\n          normal = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );');
@@ -2170,12 +2241,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     addRing(geo, mat, spots, { castShadow: !QUALITY.mobile });
   }).catch((e) => console.warn('No se pudo cargar el cerco de pasto', e));
 
-  /* ----- bruma en movimiento y rayos de sol, solo entre los árboles ----- */
-  // despejado: el campo de juego (misma elipse que el suelo de tierra) y las estaciones
+  /* ----- nubes que pasan (con su sombra) y rayos de sol entre los árboles ----- */
+  // despejado (sin rayos): el campo de juego (misma elipse que el suelo de tierra) y las estaciones
   const isClearArea = (x, z, pad = 0) => Math.hypot(x / 1.3, z + 16) < 27 + pad || inClearZone(x, z, pad);
   const atmosphere = createAtmosphere({
     scene, toSun: TO_SUN, rand: rnd, isClear: isClearArea, groundHeight: terrainHeight,
-    mistCount: QUALITY.mist, rayCount: QUALITY.rays, detailed: QUALITY.mistDetail,
+    rayCount: QUALITY.rays,
   });
 
   /* ----- un jugador en silueta cruza corriendo entre los árboles (uno cada vez) ----- */
@@ -2585,20 +2656,19 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       map: tuftTexture(maxAniso), side: THREE.DoubleSide, alphaTest: 0.45, color: new THREE.Color(1.12, 1.12, 1.12),
     });
     grassMat.onBeforeCompile = (shader) => {
+      cloudUniforms(shader); // sombra de las nubes que pasan
       shader.uniforms.uTime = grassUni.uTime;
       shader.uniforms.uWind = grassUni.uWind;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;')
+        .replace('#include <common>', '#include <common>\n' + WIND_GLSL)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vec2 iw = vec2( instanceMatrix[3][0], instanceMatrix[3][2] );
-          float gust = 0.55 + 0.45 * sin( uTime * 0.55 + iw.x * 0.045 - iw.y * 0.035 ); // ráfagas lentas que cruzan el campo
+          float gust = windGust( iw ); // ráfagas que cruzan el campo, más fuertes o más suaves sin ritmo fijo
           float wob = sin( uTime * 2.1 + iw.x * 0.31 + iw.y * 0.23 ) * 0.6 + sin( uTime * 4.3 + iw.x * 0.83 - iw.y * 0.57 ) * 0.25;
           float h = uv.y; // 0 en la base, 1 en la punta: solo se mueve la parte alta
           float bend = ( gust * 0.75 + wob * gust * 0.5 ) * h * h * uWind * 0.16; // metros de desplazamiento en la punta
           // el viento sopla en una dirección fija del mundo (se pasa al espacio de cada mechón usando la inversa ortogonal)
-          vec3 windW = vec3( 0.85, -0.08 * h, 0.5 ) * bend;
-          vec3 c0 = instanceMatrix[0].xyz, c1 = instanceMatrix[1].xyz, c2 = instanceMatrix[2].xyz;
-          transformed += vec3( dot( c0, windW ) / dot( c0, c0 ), dot( c1, windW ) / dot( c1, c1 ), dot( c2, windW ) / dot( c2, c2 ) );`);
+          transformed += windToLocal( vec3( 0.85, -0.08 * h, 0.5 ) * bend );`);
       // el pasto se ilumina como una superficie horizontal, sin importar hacia dónde mire cada plano
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <normal_fragment_begin>',
@@ -3438,6 +3508,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     if (linkKind) placeLinkTip();
     atmosphere.update(t);
     sunGlow.position.copy(camera.position);
+    sunGlow.userData.rays.material.rotation = t * 0.012; // los rayos del sol giran muy despacio
     runner.update(dt);
     if (team.active && !team.paused) {
       team.safe = Math.max(0, team.safe - dt);

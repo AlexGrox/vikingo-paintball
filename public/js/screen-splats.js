@@ -229,11 +229,18 @@ export function clearScreenSplats() {
 }
 
 /** Mensaje que sube desde el centro de la pantalla y se desvanece (p. ej. «¡Baja!») */
+let nextFloatAt = 0;
+const FLOAT_GAP = 600; // ms mínimos entre dos mensajes: el anterior ya subió lo suficiente para no encimarse
+
 export function floatMessage(text) {
+  const now = performance.now();
+  const delay = Math.max(0, nextFloatAt - now);
+  nextFloatAt = now + delay + FLOAT_GAP;
   const el = document.createElement('div');
   el.className = 'float-msg';
   el.setAttribute('role', 'status');
   el.textContent = text;
+  if (delay) el.style.animationDelay = `${Math.round(delay)}ms`;
   document.body.append(el);
-  setTimeout(() => el.remove(), 2000);
+  setTimeout(() => el.remove(), 2000 + delay);
 }

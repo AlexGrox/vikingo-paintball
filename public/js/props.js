@@ -9,6 +9,7 @@
    ========================================================================== */
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { cloudUniforms } from './atmosphere.js';
 
 function mulberry32(a) {
   return function () {
@@ -335,6 +336,7 @@ export function createDrum(color) {
     // se cambia el gris de la pintura por el color del bidón donde la máscara lo indica (la cuenta se hace en sRGB,
     // como cuando se dibujaba el lienzo: así el óxido y los arañazos quedan igual que antes)
     mat.onBeforeCompile = (sh) => {
+      cloudUniforms(sh); // sombra de las nubes que pasan (ver atmosphere.js)
       sh.uniforms.uPaint = { value: paint };
       sh.uniforms.uPaintMask = { value: t.paintMask };
       sh.fragmentShader = 'uniform vec3 uPaint;\nuniform sampler2D uPaintMask;\n' + sh.fragmentShader.replace(
