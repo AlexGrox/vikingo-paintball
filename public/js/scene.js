@@ -1071,6 +1071,114 @@ function markerFromTemplate(tpl, { hopper = true, hopperDetail = 1 } = {}) {
 }
 
 /* ==========================================================================
+   Marcadora de primera persona: rifle «Low Poly Colt M4A1» de puresaltt (CC BY 4.0,
+   crédito en legal.js; el mismo que lleva el jugador) con la tolva de siempre y la
+   manguera remote trenzada debajo de la empuñadura. Mismos ejes que buildMarker.
+   ========================================================================== */
+const RIFLE_GLB = 'models/rifle_m4.glb';
+// en el archivo (m; cañón hacia +X con la boca en x = 0, arriba +Y): base del cuello de la tolva,
+// en el mismo lugar que en el jugador (adelante de la manija y metido 4 cm en el cajón)
+const RIFLE_HOPPER = { x: -0.4, y: -0.009 };
+// la manguera remote va, como en la Bravo One, de la base de la empuñadura al frente del guardamonte
+const RIFLE_HOSE_END = { x: -0.492, y: -0.078 };
+// tonos del jugador (lineales); las piezas se juntan en metal y plástico con color por vértice
+const RIFLE_TONE = { Black_Metal: 0.022, Grey_Metal: 0.045, Black_Plastic: 0.018, Grey_Plastic: 0.035 };
+let rifleTemplatePromise = null;
+
+function loadRifleTemplate() {
+  if (!rifleTemplatePromise) {
+    rifleTemplatePromise = new GLTFLoader().loadAsync(RIFLE_GLB).then((gltf) => {
+      gltf.scene.updateMatrixWorld(true);
+      const metal = [], plastic = [];
+      let grip = null;
+      gltf.scene.traverse((o) => {
+        if (!o.isMesh || !o.geometry.attributes.normal) return; // el archivo trae una pieza suelta sin normales
+        const name = o.material.name;
+        const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+        g.deleteAttribute('uv');
+        const tone = RIFLE_TONE[name] ?? 0.03;
+        g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(tone), 3));
+        (name.endsWith('Metal') ? metal : plastic).push(g);
+        if (name === 'Grey_Plastic') grip = g; // empuñadura
+      });
+      const all = mergeGeometries([...metal, ...plastic]);
+      all.computeBoundingBox();
+      const box = all.boundingBox;
+      // origen como en la Bravo One (35 % desde la culata) y eje del cañón a y = 0.032
+      const ox = box.min.x + (box.max.x - box.min.x) * 0.35;
+      const pos = all.attributes.position;
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        if (pos.getX(i) > box.max.x - 0.02) { lo = Math.min(lo, pos.getY(i)); hi = Math.max(hi, pos.getY(i)); }
+      }
+      const oy = (lo + hi) / 2;
+      const oz = (box.min.z + box.max.z) / 2;
+      // archivo → ejes de la marcadora: +X del archivo pasa a +Z (adelante)
+      const toMarker = (x, y, z) => new THREE.Vector3(-(z - oz), y - oy + 0.032, x - ox);
+      const fix = (g) => g.translate(-ox, -oy, -oz).rotateY(-Math.PI / 2).translate(0, 0.032, 0);
+      // base de la empuñadura, de donde sale la manguera
+      const gp = grip.attributes.position;
+      let gy = Infinity;
+      for (let i = 0; i < gp.count; i++) gy = Math.min(gy, gp.getY(i));
+      const foot = new THREE.Vector3();
+      let n = 0;
+      for (let i = 0; i < gp.count; i++) {
+        if (gp.getY(i) < gy + 0.012) { foot.add(new THREE.Vector3(gp.getX(i), gp.getY(i), gp.getZ(i))); n++; }
+      }
+      foot.divideScalar(n);
+      return {
+        metal: fix(mergeGeometries(metal)),
+        plastic: fix(mergeGeometries(plastic)),
+        hopper: toMarker(RIFLE_HOPPER.x, RIFLE_HOPPER.y, 0),
+        hose: [
+          [foot.x, foot.y + 0.006],
+          [foot.x + 0.018, foot.y - 0.01],
+          [(foot.x + RIFLE_HOSE_END.x) / 2 + 0.01, (foot.y + RIFLE_HOSE_END.y) / 2 - 0.03],
+          [RIFLE_HOSE_END.x - 0.006, RIFLE_HOSE_END.y - 0.016],
+          [RIFLE_HOSE_END.x, RIFLE_HOSE_END.y],
+        ].map(([x, y]) => toMarker(x, y, foot.z)),
+        muzzleZ: box.max.x - ox,
+        mats: {
+          metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.43, metalness: 0.37 }),
+          plastic: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }),
+        },
+      };
+    });
+  }
+  return rifleTemplatePromise;
+}
+
+/** Rifle de primera persona con tolva y manguera remote */
+function rifleFromTemplate(tpl) {
+  const root = new THREE.Group();
+  root.add(new THREE.Mesh(tpl.metal, tpl.mats.metal), new THREE.Mesh(tpl.plastic, tpl.mats.plastic));
+  // tolva: buildHopper pone la base del cuello en (0, HOPPER_BASE.y, HOPPER_BASE.z)
+  const hopper = buildHopper();
+  hopper.position.set(0, tpl.hopper.y - 0.065, tpl.hopper.z);
+  root.add(hopper);
+  // manguera remote de malla trenzada, con un racor en cada punta
+  const curve = new THREE.CatmullRomCurve3(tpl.hose);
+  const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.0055, 8), new THREE.MeshStandardMaterial({
+    color: 0xd2d7dc, roughness: 0.3, metalness: 1, envMapIntensity: 1.6,
+    normalMap: braidNormal(), normalScale: new THREE.Vector2(0.6, 0.6),
+  }));
+  const fitGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.02, 12);
+  const fitMat = new THREE.MeshStandardMaterial({ color: 0x232427, roughness: 0.36, metalness: 0.65 });
+  root.add(hose);
+  for (const t of [0, 1]) {
+    const fit = new THREE.Mesh(fitGeo, fitMat);
+    fit.position.copy(curve.getPointAt(t));
+    fit.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), curve.getTangentAt(t));
+    root.add(fit);
+  }
+  root.traverse((o) => o.isMesh && (o.castShadow = true));
+  const muzzle = new THREE.Object3D();
+  muzzle.position.set(0, 0.032, tpl.muzzleZ + 0.005);
+  root.add(muzzle);
+  return { root, muzzle };
+}
+
+/* ==========================================================================
    Estaciones: cada sección es un lugar del escenario al que viaja la cámara
    ========================================================================== */
 export const STATIONS = {
@@ -2400,20 +2508,23 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
      ========================================================================== */
   const gunPivot = new THREE.Group();
   const gunRecoil = new THREE.Group();
-  // se empieza con la marcadora procedural y se sustituye por el modelo GLB en cuanto carga
+  // se empieza con la marcadora procedural y se sustituye por el rifle en cuanto carga
   let { root: gunModel, muzzle } = buildMarker();
   gunRecoil.add(gunModel);
-  loadMarkerTemplate()
+  loadRifleTemplate()
     .then((tpl) => {
-      const real = markerFromTemplate(tpl);
+      const real = rifleFromTemplate(tpl);
       real.root.scale.copy(gunModel.scale);
       gunRecoil.remove(gunModel);
       gunRecoil.add(real.root);
       gunModel = real.root;
       muzzle = real.muzzle;
-      stations.swapRack(tpl);
     })
-    .catch((e) => console.warn('Modelo de marcadora no disponible, se usa la versión procedural.', e));
+    .catch((e) => console.warn('Rifle no disponible, se usa la marcadora procedural.', e));
+  // el exhibidor de la Tienda sigue con la Bravo One
+  loadMarkerTemplate()
+    .then((tpl) => stations.swapRack(tpl))
+    .catch((e) => console.warn('Modelo de marcadora no disponible para el exhibidor.', e));
   gunPivot.add(gunRecoil);
   camera.add(gunPivot);
   // luz de relleno para que la marcadora no quede negra
