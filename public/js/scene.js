@@ -1,6 +1,6 @@
 /* ==========================================================================
    Escena 3D de la portada
-   - Campo de paintball (tierra, empalizada vikinga, caja)
+   - Campo de paintball (tierra, árboles alrededor, caja)
    - Pórtico con 4 carteles de madera (menú) y escudo vikingo con el logo
    - Marcadora procedural en primera persona que apunta a la mira del ratón
    - Disparo de bolas de pintura con trayectoria, salpicadura y partículas
@@ -1028,8 +1028,8 @@ const RIFLE_GLB = 'models/rifle_m4.glb';
 // en el mismo lugar que en el jugador (adelante de la manija y metido 4 cm en el cajón)
 const RIFLE_HOPPER = { x: -0.4, y: -0.009 };
 const RIFLE_HOPPER_SIDE = -0.068; // corrimiento de la tolva hacia la derecha (en los ejes de la marcadora, +X = izquierda)
-// la manguera remote va, como en la Bravo One, de la base de la empuñadura al frente del guardamonte
-const RIFLE_HOSE_END = { x: -0.492, y: -0.078 };
+// la manguera remote va de la garrafa (debajo de la empuñadura) al cargador
+const RIFLE_HOSE_END = { x: -0.483, y: -0.1 }; // borde de atrás del cargador (pedido del usuario: pegado al cargador)
 // tonos del jugador (lineales); las piezas se juntan en metal y plástico con color por vértice
 const RIFLE_TONE = { Black_Metal: 0.05, Grey_Metal: 0.07, Black_Plastic: 0.035, Grey_Plastic: 0.022 };
 // manos con guantes que agarran el rifle: las del «M4 - FPS Weapon Animations Pack (v.1)» de BarcodeGames (CC BY 4.0,
@@ -1042,6 +1042,9 @@ const HANDS_TONE = { piel: 0.5, guante: 0.8 };
 // tamaño y extraer_manos.py ya las corrió para que sigan agarrando la empuñadura y el guardamanos (ESCALA_ARMA = 1.15)
 const RIFLE_GROW = 1.15;
 const RIFLE_TRIGGER = { x: -0.5222, y: -0.0628 }; // gatillo en el archivo del rifle
+// logo de Vikingo Paintball pegado al costado del receptor, arriba del gatillo: ahí el costado es plano (7,5 × 4,5 cm);
+// en el bloque del cargador una nervadura lo cortaba (centro en el archivo del rifle, m)
+const RIFLE_LOGO = { src: 'img/logo-vikingo.webp', x: -0.531, y: -0.021, size: 0.045 };
 let rifleTemplatePromise = null;
 
 function loadHands() {
@@ -1059,10 +1062,11 @@ function loadHands() {
   });
 }
 
-function loadRifleTemplate() {
+export function loadRifleTemplate() {
   if (!rifleTemplatePromise) {
     const hands = loadHands().catch((e) => { console.warn('Manos no disponibles', e); return null; });
-    rifleTemplatePromise = Promise.all([new GLTFLoader().loadAsync(RIFLE_GLB), hands]).then(([gltf, handsTpl]) => {
+    const logo = new THREE.TextureLoader().loadAsync(RIFLE_LOGO.src).catch(() => null);
+    rifleTemplatePromise = Promise.all([new GLTFLoader().loadAsync(RIFLE_GLB), hands, logo]).then(([gltf, handsTpl, logoTex]) => {
       gltf.scene.updateMatrixWorld(true);
       const metal = [], plastic = [];
       let grip = null;
@@ -1102,24 +1106,69 @@ function loadRifleTemplate() {
       }
       foot.divideScalar(n);
       if (handsTpl) for (const p of handsTpl) fix(p.geo);
+      const metalGeo = fix(mergeGeometries(metal));
+      const plasticGeo = fix(mergeGeometries(plastic));
+      // calcomanía del logo pegada al costado izquierdo del receptor (el que se ve en primera persona): se proyecta
+      // sobre el arma entera para que siga sus relieves
+      let logoGeo = null;
+      if (logoTex) {
+        const body = new THREE.Mesh(mergeGeometries([metalGeo, plasticGeo]));
+        const at = toMarker(RIFLE_LOGO.x, RIFLE_LOGO.y, 0);
+        const hit = new THREE.Raycaster(new THREE.Vector3(0.3, at.y, at.z), new THREE.Vector3(-1, 0, 0)).intersectObject(body, false)[0];
+        if (hit) {
+          const helper = new THREE.Object3D();
+          helper.position.copy(hit.point);
+          helper.lookAt(hit.point.clone().add(new THREE.Vector3(1, 0, 0)));
+          const decal = new DecalGeometry(body, hit.point, helper.rotation, new THREE.Vector3(RIFLE_LOGO.size, RIFLE_LOGO.size, 0.04));
+          // solo las caras que miran hacia afuera de ese costado (la caja de proyección alcanza el interior del arma)
+          const p = decal.attributes.position, n = decal.attributes.normal, u = decal.attributes.uv;
+          const keep = { p: [], n: [], u: [] };
+          for (let i = 0; i < p.count; i += 3) {
+            if (n.getX(i) + n.getX(i + 1) + n.getX(i + 2) < 0.6) continue;
+            for (let k = i; k < i + 3; k++) {
+              keep.p.push(p.getX(k), p.getY(k), p.getZ(k));
+              keep.n.push(n.getX(k), n.getY(k), n.getZ(k));
+              keep.u.push(u.getX(k), u.getY(k));
+            }
+          }
+          decal.dispose();
+          logoGeo = new THREE.BufferGeometry();
+          logoGeo.setAttribute('position', new THREE.Float32BufferAttribute(keep.p, 3));
+          logoGeo.setAttribute('normal', new THREE.Float32BufferAttribute(keep.n, 3));
+          logoGeo.setAttribute('uv', new THREE.Float32BufferAttribute(keep.u, 2));
+        }
+        body.geometry.dispose();
+        logoTex.colorSpace = THREE.SRGBColorSpace;
+        logoTex.anisotropy = 8;
+      }
       return {
         hands: handsTpl,
         trigger: toMarker(RIFLE_TRIGGER.x, RIFLE_TRIGGER.y, 0),
-        metal: fix(mergeGeometries(metal)),
-        plastic: fix(mergeGeometries(plastic)),
+        metal: metalGeo,
+        plastic: plasticGeo,
+        logo: logoGeo,
         hopper: toMarker(RIFLE_HOPPER.x, RIFLE_HOPPER.y, 0),
-        hose: [
-          [foot.x, foot.y + 0.006],
-          [foot.x + 0.018, foot.y - 0.01],
-          [(foot.x + RIFLE_HOSE_END.x) / 2 + 0.01, (foot.y + RIFLE_HOSE_END.y) / 2 - 0.03],
-          [RIFLE_HOSE_END.x - 0.006, RIFLE_HOSE_END.y - 0.016],
-          [RIFLE_HOSE_END.x, RIFLE_HOSE_END.y],
-        ].map(([x, y]) => toMarker(x, y, foot.z)),
+        // la manguera sale del regulador de la garrafa, pegado debajo de la base de la empuñadura (primer punto), cuelga
+        // un poco y sube hasta el borde de atrás del cargador
+        hose: (() => {
+          const v = [foot.x + 0.006, gy - 0.002], e = [RIFLE_HOSE_END.x, RIFLE_HOSE_END.y];
+          return [
+            v,
+            [v[0] + 0.016, v[1] - 0.007],
+            [v[0] + 0.045, v[1] - 0.01],
+            [e[0] - 0.018, e[1] - 0.012],
+            e,
+          ].map(([x, y]) => toMarker(x, y, foot.z));
+        })(),
         muzzleZ: box.max.x - ox,
         mats: {
           // negro intenso con brillo metálico: casi sin color propio (no se ve gris a la sombra) y reflejos del sol y del cielo
           metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 1, envMapIntensity: 1.6 }),
           plastic: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.85, envMapIntensity: 1.4 }),
+          logo: logoTex && new THREE.MeshStandardMaterial({
+            map: logoTex, transparent: true, roughness: 0.45, metalness: 0.15,
+            polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, depthWrite: false,
+          }),
         },
       };
     });
@@ -1127,8 +1176,33 @@ function loadRifleTemplate() {
   return rifleTemplatePromise;
 }
 
+/** Garrafa de aire comprimido pegada debajo de la empuñadura, acostada hacia atrás (como en las marcadoras con la
+ *  garrafa abajo): cilindro negro brillante con las puntas redondeadas y, adelante, el regulador donde entra la manguera.
+ *  front: punto (ejes de la marcadora) donde la manguera entra al regulador. */
+const TANK = { r: 0.034, len: 0.13, reg: 0.03 };
+let tankGeo = null;
+function buildTank(front, regMat) {
+  tankGeo ??= {
+    body: new THREE.CapsuleGeometry(TANK.r, TANK.len, 12, 32).rotateX(Math.PI / 2),
+    reg: new THREE.CylinderGeometry(0.0125, 0.0145, TANK.reg, 20).rotateX(Math.PI / 2),
+    ring: new THREE.CylinderGeometry(0.017, 0.017, 0.006, 24).rotateX(Math.PI / 2),
+  };
+  const g = new THREE.Group();
+  g.position.copy(front);
+  const reg = new THREE.Mesh(tankGeo.reg, regMat);
+  reg.position.z = -TANK.reg / 2;
+  const ring = new THREE.Mesh(tankGeo.ring, regMat);
+  ring.position.z = -TANK.reg + 0.003;
+  const body = new THREE.Mesh(tankGeo.body, new THREE.MeshStandardMaterial({
+    color: 0x0b0b0c, roughness: 0.2, metalness: 0.55, envMapIntensity: 1.6,
+  }));
+  body.position.z = -TANK.reg - TANK.r - TANK.len / 2 + 0.004;
+  g.add(reg, ring, body);
+  return g;
+}
+
 /** Rifle de primera persona con tolva y manguera remote, agarrado por las manos */
-function rifleFromTemplate(tpl) {
+export function rifleFromTemplate(tpl) {
   const root = new THREE.Group();
   // el arma va en su propio grupo, agrandado alrededor del gatillo (las manos quedan en root, de su tamaño)
   const gun = new THREE.Group();
@@ -1150,14 +1224,19 @@ function rifleFromTemplate(tpl) {
   const fitGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.02, 12);
   const fitMat = new THREE.MeshStandardMaterial({ color: 0x232427, roughness: 0.36, metalness: 0.65 });
   gun.add(hose);
-  for (const t of [0, 1]) {
-    const fit = new THREE.Mesh(fitGeo, fitMat);
-    fit.position.copy(curve.getPointAt(t));
-    fit.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), curve.getTangentAt(t));
-    gun.add(fit);
-  }
+  // racor del guardamonte (adelante); atrás la manguera entra al regulador de la garrafa
+  const fit = new THREE.Mesh(fitGeo, fitMat);
+  fit.position.copy(curve.getPointAt(1));
+  fit.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), curve.getTangentAt(1));
+  gun.add(fit);
+  gun.add(buildTank(tpl.hose[0], fitMat));
   for (const p of tpl.hands || []) root.add(new THREE.Mesh(p.geo, p.mat));
   root.traverse((o) => o.isMesh && (o.castShadow = true));
+  if (tpl.logo) {
+    const logo = new THREE.Mesh(tpl.logo, tpl.mats.logo);
+    logo.renderOrder = 2;
+    gun.add(logo);
+  }
   const muzzle = new THREE.Object3D();
   muzzle.position.set(0, 0.032, tpl.muzzleZ + 0.005);
   gun.add(muzzle);
@@ -1180,6 +1259,17 @@ const CLEAR_ZONES = [
   [0, -45.5, 10], [0, -40, 4], [0, -35.5, 2.5],
 ];
 const inClearZone = (x, z, pad = 0) => CLEAR_ZONES.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r + pad);
+// árboles alrededor del campo (modelo de 19,7 m de alto y 14 m de copa): cuántos, a qué distancia (en las mismas
+// unidades que la elipse del campo, que termina en 27) y de qué tamaño
+const TREE_GLB = 'models/arbol/arbol.glb';
+// light: aclara el material simple (no recibe la luz ambiente del entorno como el del archivo)
+const TREES = { desktop: 22, mobile: 14, ring: 31, spread: 5, scale: [0.6, 0.85], light: 1.35 };
+// cerco de pasto alto en el borde del campo (justo afuera de donde se puede caminar): en filas (cuántas en PC y en
+// celular), una mata cada `gap` metros; deja abierta la entrada al Ranking
+const HEDGE_TEX = 'models/pasto/pasto.webp';
+// aspect: alto/ancho de la imagen; size: ancho de cada mata en metros (el alto sale de la imagen: unos 2/3)
+const HEDGE = { ring: 26, rowGap: 0.8, rows: { desktop: 2, mobile: 1 }, gap: { desktop: 1.2, mobile: 1.4 }, aspect: 0.673,
+  size: [2.3, 2.9], stretch: 1.6, tint: [0.62, 0.74, 0.45] }; // stretch: cuánto se estiran las matas hacia arriba
 
 /** Altura del terreno: campo llano, ondulación suave fuera del campo y una ladera boscosa
  *  detrás del fuerte (así el suelo del bosque asoma por encima de la empalizada).
@@ -1194,6 +1284,14 @@ function terrainHeight(x, z) {
   let t = clamp((z0 - z) / (14 + 10 * (1 - k)), 0, 1); // más pronunciada a los lados
   t = t * t * (3 - 2 * t);
   return wave + HILL * t;
+}
+
+/** Follaje de láminas con las dos caras visibles (hojas de los árboles): three.js da vuelta la
+ *  normal en el revés de cada lámina y esa cara queda iluminada como desde abajo (casi negra). Se deja la normal
+ *  que trae el modelo (hacia arriba y afuera de la copa), igual de los dos lados. */
+function foliageNormals(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
+    '#include <normal_fragment_begin>\n#ifdef DOUBLE_SIDED\n\tnormal *= faceDirection;\n#endif');
 }
 
 function canvasTex(c, aniso = 4) {
@@ -1947,37 +2045,130 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     scene.add(solid(pallets));
   }
 
-  /* ----- empalizada vikinga ----- */
-  {
-    const pts = [];
-    const seg = (x1, z1, x2, z2) => {
-      const len = Math.hypot(x2 - x1, z2 - z1);
-      const n = Math.floor(len / 0.34);
-      for (let i = 0; i <= n; i++) pts.push([x1 + ((x2 - x1) * i) / n, z1 + ((z2 - z1) * i) / n, R(2.2, 2.8)]);
-    };
-    seg(-17, -23, -6, -27);
-    seg(6, -27, 17, -23);
-    seg(-6, -27, -6, -31);
-    seg(6, -27, 6, -31);
-    // la empalizada usa textura de corteza (troncos sin desbastar)
-    const bark = barkTextures();
-    const pm = bark.map.clone(), pn = bark.normal.clone();
-    for (const t of [pm, pn]) { t.repeat.set(1, 2.6); t.needsUpdate = true; }
-    const palisadeMat = new THREE.MeshStandardMaterial({ map: pm, normalMap: pn, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95 });
-    const logs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.18, 1, 12), palisadeMat, pts.length);
-    const tips = new THREE.InstancedMesh(new THREE.ConeGeometry(0.17, 0.45, 9), logMat, pts.length);
-    const m = new THREE.Matrix4();
-    pts.forEach(([x, z, h], i) => {
-      m.makeScale(1, h, 1).setPosition(x, h / 2, z);
-      logs.setMatrixAt(i, m);
-      m.makeTranslation(x, h + 0.22, z);
-      tips.setMatrixAt(i, m);
-    });
-    for (const [x, z] of pts) colliders.push({ x, z, r: 0.26 });
-    logs.castShadow = tips.castShadow = true;
-    logs.receiveShadow = true;
-    scene.add(solid(logs), solid(tips));
+  /* ----- empalizada vikinga: QUITADA (en su lugar, árboles alrededor del campo) -----
+     Se siguen sacando los mismos números al azar que usaba (la altura de cada tronco), para que el resto del
+     escenario (bruma, rayos de sol…) quede exactamente igual. */
+  for (const [x1, z1, x2, z2] of [[-17, -23, -6, -27], [6, -27, 17, -23], [-6, -27, -6, -31], [6, -27, 6, -31]]) {
+    const n = Math.floor(Math.hypot(x2 - x1, z2 - z1) / 0.34);
+    for (let i = 0; i <= n; i++) R(2.2, 2.8);
   }
+
+  /* ----- árboles y cerco de pasto alrededor del campo: en grupos por zona -----
+     Cada cosa repetida (un árbol, una mata) se dibuja con InstancedMesh, pero repartida en RING_SECTORS grupos según
+     hacia dónde queda del centro del campo: three.js no dibuja los grupos que quedan fuera de la vista (detrás de la
+     cámara). Todo usa su propio azar: no cambia nada del resto del escenario. Quedan fuera del campo (no frenan el
+     paso ni reciben bolitas). */
+  const RING_SECTORS = 8;
+  const _ringQ = new THREE.Quaternion(), _ringUp = new THREE.Vector3(0, 1, 0);
+  const ringMatrix = (x, y, z, rot, sx, sy = sx) =>
+    new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), _ringQ.setFromAxisAngle(_ringUp, rot), new THREE.Vector3(sx, sy, sx));
+  function addRing(geo, mat, spots, { castShadow = false, receiveShadow = false } = {}) {
+    const groups = Array.from({ length: RING_SECTORS }, () => []);
+    for (const t of spots) {
+      const a = Math.atan2(t.x / 1.3, -(t.z + 16)); // ángulo alrededor del centro del campo
+      groups[Math.floor(((a + Math.PI) / (2 * Math.PI)) * RING_SECTORS) % RING_SECTORS].push(t);
+    }
+    for (const g of groups) {
+      if (!g.length) continue;
+      const im = new THREE.InstancedMesh(geo, mat, g.length);
+      im.name = 'anillo'; // (para reconocerlos en las pruebas de rendimiento)
+      g.forEach((t, i) => im.setMatrixAt(i, t.matrix));
+      im.computeBoundingSphere(); // la esfera que abarca solo este grupo: con ella se decide si se dibuja
+      im.castShadow = castShadow;
+      im.receiveShadow = receiveShadow;
+      scene.add(im);
+    }
+  }
+
+  /* árboles: «Realistic Jungletree» de Garecra (Sketchfab, CC BY 4.0; crédito en legal.js), aligerado en Blender con
+     tools/arbol/optimizar_arbol.py (de 185 MB y un millón de triángulos a 1,2 MB y 16 mil). Material simple (Lambert:
+     sin brillos, mucho más barato de pintar que el del archivo; de lejos se ve igual). */
+  new GLTFLoader().loadAsync(TREE_GLB).then((gltf) => {
+    const rand = mulberry32(20261210);
+    const N = QUALITY.mobile ? TREES.mobile : TREES.desktop;
+    const spots = [];
+    for (let i = 0; i < N; i++) {
+      // un anillo alrededor de la elipse del campo, con los árboles un poco corridos para que no se vea en fila
+      const a = ((i + (rand() - 0.5) * 0.6) / N) * Math.PI * 2;
+      const rho = TREES.ring + rand() * TREES.spread;
+      const x = Math.sin(a) * rho * 1.3, z = -16 - Math.cos(a) * rho;
+      const s = TREES.scale[0] + rand() * (TREES.scale[1] - TREES.scale[0]), rot = rand() * Math.PI * 2;
+      if (inClearZone(x, z, 4)) continue; // detrás del podio del Ranking no: taparían el cartel
+      // apenas hundido: en las lomas no queda el pie al aire
+      spots.push({ x, z, matrix: ringMatrix(x, terrainHeight(x, z) - 0.15, z, rot, s) });
+    }
+    gltf.scene.updateMatrixWorld(true);
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+      const src = o.material;
+      const leaves = src.name !== 'corteza';
+      for (const k of ['color', 'tangent']) if (geo.attributes[k]) geo.deleteAttribute(k);
+      const mat = leaves
+        // hojas: recorte nítido en vez de transparencia (sin problemas de orden al dibujar, y con sombra de cada hoja)
+        ? new THREE.MeshLambertMaterial({ map: src.map, alphaTest: 0.45, side: THREE.DoubleSide, color: new THREE.Color().setScalar(TREES.light) })
+        : new THREE.MeshLambertMaterial({ map: src.map, normalMap: QUALITY.mobile ? null : src.normalMap, color: new THREE.Color().setScalar(TREES.light) });
+      if (leaves) mat.onBeforeCompile = foliageNormals;
+      src.dispose();
+      // sin sombra propia: calcularla obliga a dibujar otra vez todas las hojas y era lo que más costaba (unos 3-4 ms
+      // por imagen en una notebook); los árboles quedan afuera del campo y casi no se nota
+      addRing(geo, mat, spots, { receiveShadow: !leaves });
+    });
+  }).catch((e) => console.warn('No se pudieron cargar los árboles', e));
+
+  /* cerco de pasto alto en el borde del campo: la imagen de «Grass» de Cybertron B-127 (Sketchfab, CC BY 4.0; crédito
+     en legal.js), recortada con tools/pasto/preparar_pasto.py, en tres láminas cruzadas por mata (6 triángulos; el
+     modelo original tenía 116), con el mismo viento e iluminación que el pasto del suelo. */
+  new THREE.TextureLoader().loadAsync(HEDGE_TEX).then((tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    const card = new THREE.PlaneGeometry(1, HEDGE.aspect).translate(0, HEDGE.aspect / 2, 0); // base en el suelo
+    const geo = mergeGeometries([0, 1, 2].map((k) => card.clone().rotateY((k * Math.PI) / 3)));
+    card.dispose();
+    const mat = new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide, color: new THREE.Color(...HEDGE.tint) });
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = grassUni.uTime;
+      shader.uniforms.uWind = grassUni.uWind;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vec2 iw = vec2( instanceMatrix[3][0], instanceMatrix[3][2] );
+          float gust = 0.55 + 0.45 * sin( uTime * 0.55 + iw.x * 0.045 - iw.y * 0.035 );
+          float wob = sin( uTime * 1.7 + iw.x * 0.31 + iw.y * 0.23 ) * 0.6 + sin( uTime * 3.6 + iw.x * 0.83 - iw.y * 0.57 ) * 0.25;
+          float h = uv.y; // 0 en la base, 1 en la punta
+          vec3 windW = vec3( 0.85, 0.0, 0.5 ) * ( gust * 0.75 + wob * gust * 0.5 ) * h * h * uWind * 0.22;
+          vec3 c0 = instanceMatrix[0].xyz, c1 = instanceMatrix[1].xyz, c2 = instanceMatrix[2].xyz;
+          transformed += vec3( dot( c0, windW ) / dot( c0, c0 ), dot( c1, windW ) / dot( c1, c1 ), dot( c2, windW ) / dot( c2, c2 ) );`);
+      // como el pasto del suelo: se ilumina como una superficie horizontal, mire hacia donde mire cada lámina
+      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
+        '#include <normal_fragment_begin>\n          normal = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );');
+    };
+    const rand = mulberry32(20261211);
+    const rows = QUALITY.mobile ? HEDGE.rows.mobile : HEDGE.rows.desktop;
+    const gap = QUALITY.mobile ? HEDGE.gap.mobile : HEDGE.gap.desktop;
+    const spots = [];
+    for (let row = 0; row < rows; row++) {
+      const rho = HEDGE.ring + row * HEDGE.rowGap;
+      // se recorre la elipse en pasos chicos y se pone una mata cada `gap` metros (las filas, corridas a medias)
+      let next = row * gap * 0.5, len = 0;
+      let px = 0, pz = -16 - rho;
+      for (let k = 1; k <= 2000; k++) {
+        const a = (k / 2000) * Math.PI * 2;
+        const x = Math.sin(a) * rho * 1.3, z = -16 - Math.cos(a) * rho;
+        len += Math.hypot(x - px, z - pz);
+        px = x; pz = z;
+        if (len < next) continue;
+        next += gap * (0.85 + rand() * 0.3);
+        const j = (rand() - 0.5) * 0.5; // un poco adentro o afuera: que no quede en fila perfecta
+        const sx = Math.sin(a) * (rho + j) * 1.3, sz = -16 - Math.cos(a) * (rho + j);
+        const s = HEDGE.size[0] + rand() * (HEDGE.size[1] - HEDGE.size[0]), rot = rand() * Math.PI * 2;
+        const tall = (0.9 + rand() * 0.25) * HEDGE.stretch;
+        if (inClearZone(sx, sz)) continue; // entrada al Ranking
+        spots.push({ x: sx, z: sz, matrix: ringMatrix(sx, terrainHeight(sx, sz) - 0.05, sz, rot, s, s * tall) });
+      }
+    }
+    addRing(geo, mat, spots, { castShadow: !QUALITY.mobile });
+  }).catch((e) => console.warn('No se pudo cargar el cerco de pasto', e));
 
   /* ----- bruma en movimiento y rayos de sol, solo entre los árboles ----- */
   // despejado: el campo de juego (misma elipse que el suelo de tierra) y las estaciones
