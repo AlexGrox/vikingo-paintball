@@ -305,7 +305,7 @@ async function start() {
   window.addEventListener('hashchange', route); // enlaces antiguos escritos a mano
   if (!shownKey) trackPage('/', document.title); // visita a la portada
 
-  // juego «Jugar en equipo» (2 contra 2); reemplaza al botón del voucher (voucher.js queda sin usar)
+  // juego «Jugar en equipo» (6 contra 6 o 3 contra 3); reemplaza al botón del voucher (voucher.js queda sin usar)
   const teamGame = initTeam({
     getScene: () => scene,
     navigate,

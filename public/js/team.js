@@ -1,8 +1,9 @@
 /* ==========================================================================
-   Juego «Jugar en equipo» (2 contra 2) — reemplaza al botón del voucher.
-   - Vos y tu compañero (brazalete rojo) contra los dos jugadores del equipo azul,
-     en el campo en rombo con una bandera en cada punta (squad.js).
-   - Un impacto elimina y suma una baja al equipo que tiró (las de tu compañero suman a tu equipo).
+   Juego «Jugar en equipo» (6 contra 6 en la computadora, 3 contra 3 en el celular: TEAM_SIZE) — reemplaza al botón
+   del voucher.
+   - Vos y tus compañeros (brazalete rojo) contra los del equipo azul, en el campo en rombo con una bandera en cada
+     punta (squad.js); algunos de cada equipo rodean el campo por atrás de la cabaña y de la Tienda.
+   - Un impacto elimina y suma una baja al equipo que tiró (las de tus compañeros suman a tu equipo).
      El eliminado camina hasta su bandera y ahí recupera la vida; recién entonces vuelve a disparar.
    - La partida dura 5 minutos: gana el equipo con más bajas (si empatan, es empate).
    - Mientras dura se camina por el campo (walk.js), suena la música y los carteles no navegan.
@@ -19,9 +20,11 @@ import { trackEvent } from './analytics.js';
 import { floatMessage } from './screen-splats.js';
 import { accountPanel, getAccount, battleStart, battleEnd, loadProfile } from './cuenta.js';
 import { openAvatarDialog } from './perfil.js';
+import { TEAM_SIZE } from './device.js';
 
 const SECONDS = 300;
-const LABEL = 'Jugar en equipo 2 vs 2';
+const LABEL = `Jugar en equipo ${TEAM_SIZE} vs ${TEAM_SIZE}`;
+const NUM = { 2: 'dos', 3: 'tres', 5: 'cinco', 6: 'seis' };
 
 let scene = () => null;
 let onStartCb = null;
@@ -91,8 +94,8 @@ function introDialog() {
   modal({
     title: LABEL,
     body: el('div.voucher-intro', {},
-      el('p', {}, 'Tu equipo es el ', el('strong.team-red', {}, 'rojo'), ': vos y tu compañero (brazalete rojo y flecha roja). Juegan contra los dos jugadores del ',
-        el('strong.team-blue', {}, 'equipo azul'), ', marcados con una flecha azul.'),
+      el('p', {}, 'Tu equipo es el ', el('strong.team-red', {}, 'rojo'), `: vos y tus ${NUM[TEAM_SIZE - 1]} compañeros (brazalete rojo y flecha roja). Juegan contra los ${NUM[TEAM_SIZE]} jugadores del `,
+        el('strong.team-blue', {}, 'equipo azul'), ', marcados con una flecha azul. Algunos rodean el campo por atrás de la cabaña y de la Tienda: ¡cuidá los costados!'),
       el('p', {}, 'Cada impacto es una baja para el equipo que tiró. El eliminado tiene que volver caminando a su bandera para recuperar la vida: la tuya es la roja, detrás de donde arrancás.'),
       el('p', {}, `La partida dura ${SECONDS / 60} minutos y gana el equipo con más bajas.`),
       el('p', {}, 'Tenés 100 bolitas (abajo a la derecha). Cuando te queden 15 o menos, parate frente al mostrador de la Tienda, ', el('strong', {}, 'donde está el frasco de bolitas'),
@@ -258,9 +261,9 @@ function onEvent(type, data = {}) {
     game.score[data.by]++;
     if (data.team === 'blue') {
       if (data.byPlayer) game.mine++;
-      floatMessage(data.byPlayer ? '¡Baja!' : '¡Baja de tu compañero!');
+      floatMessage(data.byPlayer ? '¡Baja!' : '¡Baja de un compañero!');
     } else {
-      floatMessage('¡Eliminaron a tu compañero!');
+      floatMessage('¡Eliminaron a un compañero!');
     }
   } else if (type === 'player-out') {
     game.score.blue++;
@@ -271,7 +274,7 @@ function onEvent(type, data = {}) {
     game.out = false;
     floatMessage('¡Recuperaste la vida!');
   } else if (type === 'back' && data.team === 'red') {
-    floatMessage('Tu compañero volvió al juego');
+    floatMessage('Un compañero volvió al juego');
   } else if (type === 'ammo') {
     drawAmmo(data.left);
     return; // una por bolita: no hace falta redibujar el contador

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cuenta de Google del jugador (juego en equipo 2 vs 2) — opcional.
+   Cuenta de Google del jugador (juego en equipo) — opcional.
    - Quien entra con Google guarda sus batallas y puntajes en la planilla del dueño (hojas
      «Batallas» y «Jugadores», ver tools/voucher-apps-script.gs). Sin entrar se juega igual.
    - El registro es el mismo Apps Script del voucher y la tienda (site.voucherUrl): «login»

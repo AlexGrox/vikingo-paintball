@@ -16,7 +16,8 @@ import { createAtmosphere, installCloudShadows, cloudUniforms, cloudOccludes } f
 import { mediaUrl } from './media.js';
 import { createDrum, DRUM_HEIGHT, createWoodBarrel, cardboardMaterial, thatchMaterial } from './props.js';
 import { createRunner, PAINT as RUNNER_PAINT } from './runners.js';
-import { createSquad, BASES, BASE_REACH, inBaseZone } from './squad.js';
+import { createSquad, BASES, BASE_REACH, inBaseZone, FIELD } from './squad.js';
+import { IS_MOBILE, TEAM_SIZE } from './device.js';
 import { buildHopper } from './hopper.js';
 import { dressFirstPerson, dressAvatar } from './avatar.js';
 import { loadSoldier, JUMP_CLIP } from './soldier.js';
@@ -42,8 +43,6 @@ const HOME_PITCH = THREE.MathUtils.degToRad(9); // inclinación hacia arriba en 
 
 /* Perfil de calidad: en móviles se reduce lo que más cuesta sin cambiar el aspecto general.
    Además, la resolución se ajusta sola si los fotogramas por segundo bajan (ver frame()). */
-const IS_MOBILE = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches)
-  || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 export const QUALITY = IS_MOBILE
   ? { mobile: true, pixelRatio: 1.5, minPixelRatio: 1, antialias: true, shadowSize: 1024, softShadows: false,
       shadowEvery: 3, rays: 20, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4, grass: 1500 }
@@ -2338,7 +2337,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     groundHeight: terrainHeight,
   });
 
-  /* ----- juego en equipo (2 contra 2): los jugadores que maneja la computadora (squad.js) ----- */
+  /* ----- juego en equipo (6 contra 6 en la computadora, 3 contra 3 en el celular): los jugadores que maneja la
+     computadora (squad.js) ----- */
   // active: hay partida; playerOut: te eliminaron (no disparás hasta volver a tu bandera); safe: segundos sin que te
   // puedan pegar al volver; outT: segundos eliminado (sin caminar por el campo, volvés solo a los 8 s)
   const team = { active: false, playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false, locked: true, atShop: false };
@@ -2390,6 +2390,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     onBack: (who) => teamApi.onEvent?.('back', { team: who }),
     covers: drumSpots,
     playerBody, // dónde está tu cuerpo (en la vista de atrás la cámara no está donde estás vos)
+    sizes: { blue: TEAM_SIZE, red: TEAM_SIZE - 1 }, // en el rojo, vos sos uno
   });
   /** Volviste a tu bandera: recuperás la vida */
   function playerBack() {
@@ -3133,7 +3134,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
      la mira queda en el centro de la pantalla. Los obstáculos (árboles, neumáticos, empalizada…) frenan el paso. */
   const WALK = { active: false, x: 0, z: 0, yaw: 0, pitch: 0, mx: 0, my: 0, vx: 0, vz: 0, bob: 0, aimT: 0, speed: 0 };
   const WALK_SPEED = 3.4; // m/s a palanca completa
-  const WALK_LIMIT = 24.5; // el campo es una elipse (x/1.3, z+16): no se sale de ella
+  const WALK_LIMIT = FIELD.r; // el campo es una elipse (x/1.3, z+16): no se sale de ella
   const PLAYER_R = 0.35;
   const YAW_MAX = 1.5; // ±86° respecto al frente (detrás del jugador no hay escenario)
   const PITCH_MIN = -0.6, PITCH_MAX = 0.5;
@@ -3311,8 +3312,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   function resolveWalk(x, z) {
     const d = Math.hypot(x / 1.3, z + 16);
     if (d > WALK_LIMIT) { const k = WALK_LIMIT / d; x *= k; z = -16 + (z + 16) * k; }
+    const others = squad.bodies(); // los jugadores de la computadora tampoco se atraviesan
     for (let it = 0; it < 2; it++) {
-      for (const c of colliders) {
+      for (const c of others.length ? colliders.concat(others) : colliders) {
         const dx = x - c.x, dz = z - c.z, rr = c.r + PLAYER_R;
         const d2 = dx * dx + dz * dz;
         if (d2 < rr * rr) {
@@ -4045,7 +4047,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     },
     /** Recorrer el campo a pie (ver «modo caminar» arriba) */
     walk: walkApi,
-    /** Juego en equipo (2 contra 2): arranca y termina a los jugadores de la computadora; onEvent avisa las bajas */
+    /** Juego en equipo: arranca y termina a los jugadores de la computadora; onEvent avisa las bajas */
     team: Object.assign(teamApi, {
       async start() {
         Object.assign(team, { playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false, locked: true, atShop: false });

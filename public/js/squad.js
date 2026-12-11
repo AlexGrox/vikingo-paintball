@@ -1,13 +1,15 @@
 /* ==========================================================================
-   Juego en equipo (2 contra 2): el campo en rombo y los jugadores que maneja la computadora.
+   Juego en equipo (6 contra 6 en la computadora, 3 contra 3 en el celular): el campo en rombo y los jugadores
+   que maneja la computadora.
    - El campo es un rombo (diagrama del dueño): en la punta de nuestro lado, detrás de donde arrancás,
      está la bandera roja; en la punta de enfrente, dentro del pasillo del fuerte, la azul. Durante la
      partida un aro en el piso marca cada base. Los jugadores de la computadora se mueven dentro del rombo;
      vos podés recorrer todo el campo hasta el cerco de yuyos altos (por ejemplo, para recargar en la Tienda).
-   - Nuestro equipo: vos (la cámara) y un compañero con chaleco verde y brazalete rojo.
-     Equipo azul: dos jugadores (el modelo tal como es: chaleco negro y brazalete azul).
-   - Cada uno arranca junto a su bandera y corre de un punto a otro de su mitad del campo (y un poco más),
-     buscando quedar cerca de algo que lo cubra (bidones, la torre, la caja…).
+   - Nuestro equipo: vos (la cámara) y tus compañeros con brazalete rojo. Equipo azul: los del brazalete azul.
+   - Cada uno arranca junto a su bandera. Los primeros (un compañero y dos azules) corren de un punto a otro de su
+     mitad del rombo, buscando quedar cerca de algo que lo cubra (bidones, la torre, la caja…). Los que se suman
+     (`sizes`) hacen un circuito por fuera del rombo, alrededor del escenario: pasan por atrás de la cabaña y de la
+     Tienda (ahí se agachan un rato) y cruzan por el medio; unos van en un sentido y otros en el otro.
    - Si ven a alguien del otro equipo (sin nada en el medio), giran el torso, apuntan y tiran ráfagas.
      Las bolas vuelan en línea recta con un error de puntería que crece con la distancia: un jugador
      que se mueve las esquiva más.
@@ -49,6 +51,17 @@ export function clampToDiamond(x, z, pad = 0) {
   return [x, z];
 }
 
+// todo el campo (donde también caminás vos): una elipse hasta el cerco de yuyos altos
+export const FIELD = { cz: -16, sx: 1.3, r: 24.5 };
+const fieldDist = (x, z) => FIELD.r - Math.hypot(x / FIELD.sx, z - FIELD.cz); // aprox. metros hasta el borde
+const inField = (x, z, pad = 0) => fieldDist(x, z) >= pad * 1.3;
+function clampToField(x, z, pad = 0) {
+  const d = Math.hypot(x / FIELD.sx, z - FIELD.cz), lim = FIELD.r - pad;
+  if (d <= lim) return [x, z];
+  const k = lim / d;
+  return [x * k, FIELD.cz + (z - FIELD.cz) * k];
+}
+
 const SIZE = 1; // tamaño real: están en el campo, cerca del jugador
 const SPEED = [2.8, 3.6]; // m/s
 const BALL_SPEED = 38; // m/s
@@ -58,6 +71,9 @@ const REACT = { blue: 0.8, red: 0.55 }; // segundos que tienen que ver al blanco
 const AIM_ERR = { blue: 1.0, red: 0.9 };
 const PLAYER_R = 0.34; // tamaño del jugador (la cámara) para los impactos
 const BODY_R = 0.4; // distancia mínima del centro de cada jugador de la computadora a un obstáculo (cuerpo y marcadora)
+// entre jugadores (también con vos) se chocan: no se atraviesan ni se paran en el mismo lugar
+export const UNIT_R = 0.35;
+const BUMP_WAIT = 2.5; // después de chocar y darse vuelta, segundos sin volver a darse vuelta
 const BACK_SAFE = 1.5; // al volver de la bandera, segundos sin que le puedan pegar
 // escondido detrás de un tacho: probabilidad de elegir uno como próximo punto, segundos agachado y
 // distancia hasta la que tira desde ahí (solo a quien se le acerca)
@@ -65,10 +81,22 @@ const HIDE_CHANCE = 0.45, HIDE_TIME = [3, 6], HIDE_RANGE = 16;
 const HIDE_GAP = 0.95; // distancia del centro del tacho al jugador agachado (radio del tacho + cuerpo)
 // por dónde se mueve cada equipo (z mínima y máxima, además de quedar dentro del rombo)
 const ZONE = { blue: [-29.5, -6], red: [-21, 3] };
+// dónde arranca cada uno: primero los del rombo (un compañero y dos azules), después los que hacen el circuito
 const START = {
-  blue: [[-2.4, -29.6], [2.4, -29.6]],
-  red: [[1.8, 2.2]],
+  blue: [[-2.4, -29.6], [2.4, -29.6], [-4.6, -28.4], [4.6, -28.4], [-6.6, -27.2], [6.6, -27.2]],
+  red: [[1.8, 2.2], [-1.8, 2.2], [3.8, 1.2], [-3.8, 1.2], [5.8, 0.2]],
 };
+const ROMBO = { blue: 2, red: 1 }; // cuántos de cada equipo juegan dentro del rombo; el resto, el circuito
+// circuito de cada equipo (vuelta cerrada): sale por la izquierda, pasa por atrás de la cabaña, cruza el medio por
+// delante de la torre (del lado azul), pasa por atrás de la Tienda y vuelve por la derecha. hold: ahí se agacha unos
+// segundos. Cada equipo tiene el suyo (la torre no está en el medio exacto) y se agachan en lugares distintos
+const CIRCUIT = {
+  red: [[-6, 1.5], [-17, -2.5], [-26.5, -7.5], [-29, -12], [-29, -16.5, 'hold'], [-21.5, -20.5], [-15.5, -18], [-7.5, -13.5],
+    [-3, -14.5], [6, -14.5], [12, -18], [19.5, -19.5], [25.5, -16, 'hold'], [27.5, -9], [18, -2.5], [6, 1.5]],
+  blue: [[-6, -28.5], [-17, -24.5], [-26.5, -19.5], [-29, -15], [-29, -10.5, 'hold'], [-21.5, -6.5], [-15, -9], [-6.5, -15.5],
+    [-3, -17], [6, -18.5], [15.5, -22], [23.5, -17.5], [26.5, -11.5, 'hold'], [28.5, -17.5], [20, -24.5], [6, -28.5]],
+};
+const HOLD_TIME = [2.5, 5];
 const UPV = new THREE.Vector3(0, 1, 0);
 const R = (a, b) => a + (b - a) * Math.random();
 const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
@@ -129,7 +157,8 @@ function buildCourse(groundHeight) {
  * @param {() => {a:THREE.Vector3, b:THREE.Vector3, r:number, aim:THREE.Vector3}} [o.playerBody]  tu cuerpo: segmento a-b de
  *   radio r (los impactos) y el punto al que apuntan; sin esto, una esfera un poco debajo de la cámara
  */
-export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack, covers = [], playerBody = null }) {
+export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack, covers = [], playerBody = null, sizes = { blue: 2, red: 1 } }) {
+  const nBlue = Math.min(sizes.blue, START.blue.length), nRed = Math.min(sizes.red, START.red.length);
   const units = [];
   let loading = null;
   let active = false;
@@ -155,11 +184,12 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
 
   function load() {
     loading ||= Promise.all([
-      ...START.blue.map(() => loadSoldier({ shadows })),
-      ...START.red.map(() => loadSoldier({ shadows, ally: true })),
+      ...START.blue.slice(0, nBlue).map(() => loadSoldier({ shadows })),
+      ...START.red.slice(0, nRed).map(() => loadSoldier({ shadows, ally: true })),
     ]).then((list) => {
       list.forEach((s, i) => {
-        const team = i < START.blue.length ? 'blue' : 'red';
+        const team = i < nBlue ? 'blue' : 'red';
+        const k = team === 'blue' ? i : i - nBlue; // número dentro de su equipo
         const holder = new THREE.Group();
         holder.name = team === 'blue' ? 'azul' : 'companero';
         holder.add(s.root);
@@ -169,13 +199,31 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         // flecha del color de su equipo: azul sobre los enemigos, roja sobre tu compañero
         const arrow = team === 'blue' ? makeArrow(0x2f7bff, 0x0a2a66) : makeArrow(0xff3b2f, 0x5a0d08);
         scene.add(arrow);
-        units.push({ team, s, holder, arrow, home: (team === 'blue' ? START.blue : START.red)[team === 'blue' ? i : i - START.blue.length] });
+        // los que se suman hacen el circuito: uno en cada sentido, y los siguientes arrancan más adelante en la vuelta
+        const n = k - ROMBO[team];
+        const route = n >= 0 ? (n % 2 ? [...CIRCUIT[team]].reverse() : CIRCUIT[team]) : null;
+        units.push({ team, s, holder, arrow, home: START[team][k], route, route0: route, wp0: route ? Math.floor(n / 2) * 4 % route.length : 0, free: !!route });
       });
     });
     return loading;
   }
 
   /* ---------------- recorrido ---------------- */
+  // por dónde puede andar: los del rombo, dentro de él; los del circuito, por todo el campo
+  const inArea = (u, x, z, pad) => (u.free ? inField(x, z, pad) : inDiamond(x, z, pad));
+  /** Próximo punto del circuito (los que se agachan, de cara al medio del campo) */
+  function nextWaypoint(u) {
+    const [x, z, hold] = u.route[u.wp % u.route.length];
+    u.wp = (u.wp + 1) % u.route.length;
+    u.goal = { x, z, hold: hold === 'hold', face: Math.atan2(DIAMOND.cx - x, DIAMOND.cz - z) };
+    u.goalT = 0;
+  }
+  /** Al volver a jugar: sigue el circuito desde el punto más cercano */
+  function nearestWaypoint(u) {
+    let best = 0, bd = Infinity;
+    u.route.forEach(([x, z], i) => { const d = Math.hypot(x - u.x, z - u.z); if (d < bd) { bd = d; best = i; } });
+    u.wp = best;
+  }
   /** ¿Choca con un obstáculo en (x, z)? */
   const blocked = (x, z, pad) => colliders.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < (c.r + pad) ** 2);
   /** ¿Se puede ir en línea recta de A a B sin atravesar obstáculos? */
@@ -240,7 +288,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     let best = null, bestScore = Infinity;
     for (let k = 0; k < 20; k++) {
       const x = u.x + R(-8, 8), z = u.z + R(-8, 8);
-      if (!inDiamond(x, z, 0.5) || blocked(x, z, 0.7) || !pathClear(u.x, u.z, x, z)) continue;
+      if (!inArea(u, x, z, 0.5) || blocked(x, z, 0.7) || !pathClear(u.x, u.z, x, z)) continue;
       const score = Math.hypot(x - tx, z - tz) + (pathClear(x, z, tx, tz) ? 0 : 6) + 0.3 * Math.hypot(x - u.x, z - u.z);
       if (score < bestScore) { bestScore = score; best = { x, z }; }
     }
@@ -250,9 +298,38 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   function escape(u) {
     for (let k = 0; k < 30; k++) {
       const x = u.x + R(-4, 4), z = u.z + R(-4, 4);
-      if (inDiamond(x, z, 0.5) && !blocked(x, z, 0.7)) return { x, z };
+      if (inArea(u, x, z, 0.5) && !blocked(x, z, 0.7)) return { x, z };
     }
     return { x: DIAMOND.cx, z: DIAMOND.cz };
+  }
+  const you = { x: 0, z: 0, on: false }; // dónde estás vos (para no atravesarte)
+  /** Lo empuja fuera de los demás jugadores (los que se ven en el campo y vos). Devuelve con quién chocó de frente
+      estando ese otro quieto o agachado (para que se dé vuelta), o null */
+  function pushOffOthers(u) {
+    let bump = null;
+    const fx = Math.sin(u.heading), fz = Math.cos(u.heading);
+    const push = (o, x, z, still) => {
+      const ox = u.x - x, oz = u.z - z, rr = 2 * UNIT_R, d2 = ox * ox + oz * oz;
+      if (d2 >= rr * rr) return;
+      const dd = Math.sqrt(d2) || 1e-4;
+      u.x = x + (ox / dd) * rr;
+      u.z = z + (oz / dd) * rr;
+      if (still && (-ox * fx - oz * fz) / dd > 0.4) bump = o; // el otro le queda adelante
+    };
+    for (const o of units) if (o !== u && o.holder.visible) push(o, o.x, o.z, !o.moving || o.hideT > 0 || o.standT > 0);
+    if (you.on) push(you, you.x, you.z, false);
+    return bump;
+  }
+  /** Chocó de frente con alguien quieto: en el circuito se da vuelta y vuelve por donde venía; en el rombo, busca otro lugar */
+  function bounce(u) {
+    if (u.bumpT > 0) return;
+    u.bumpT = BUMP_WAIT;
+    if (u.route) {
+      const n = u.route.length, from = (u.wp - 2 + n * 2) % n; // el punto del que venía
+      u.route = [...u.route].reverse();
+      u.wp = n - 1 - from;
+    }
+    u.goal = null;
   }
   /** Avanza hacia el objetivo sin atravesar obstáculos (se desliza por su borde) ni salir del rombo */
   function stepTo(u, goal, dist) {
@@ -261,7 +338,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     u.x += (dx / d) * step;
     u.z += (dz / d) * step;
     // primero dentro de la cinta y después fuera de los obstáculos: lo último que se corrige es no atravesarlos
-    [u.x, u.z] = clampToDiamond(u.x, u.z, 0.3);
+    [u.x, u.z] = u.free ? clampToField(u.x, u.z, 0.6) : clampToDiamond(u.x, u.z, 0.3);
     for (let it = 0; it < 3; it++) {
       for (const c of colliders) {
         const ox = u.x - c.x, oz = u.z - c.z, rr = c.r + BODY_R;
@@ -272,6 +349,9 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
           u.z = c.z + (oz / dd) * rr;
         }
       }
+      // y fuera de los demás jugadores (de frente contra uno quieto, un jugador en juego se da vuelta)
+      const bump = pushOffOthers(u);
+      if (bump && u.alive && it === 0) bounce(u);
     }
   }
 
@@ -429,6 +509,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     u.burst = 0;
     u.cool = R(0.8, 1.5);
     u.speed = R(SPEED[0], SPEED[1]);
+    if (u.route) nearestWaypoint(u);
     u.s.start(); // sigue mirando hacia donde caminaba: gira solo al salir corriendo al próximo punto
     onBack?.(u.team);
   }
@@ -436,6 +517,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   /* ---------------- cada cuadro ---------------- */
   function updateUnit(u, dt, playerOn) {
     let pace = 0;
+    u.bumpT = Math.max(0, (u.bumpT || 0) - dt);
     if (u.alive) {
       u.safe = Math.max(0, u.safe - dt);
       if (u.hideT > 0) {
@@ -444,6 +526,8 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         if ((u.hideT -= dt) <= 0) { u.s.crouch(false); u.standT = 0.45; }
       } else if (u.standT > 0) {
         u.standT -= dt; // terminando de levantarse
+      } else if (!u.goal && u.route) {
+        nextWaypoint(u);
       } else if (!u.goal) {
         pickGoal(u);
         // si no encuentra adónde ir (o no avanza), sale a un punto libre cercano
@@ -453,14 +537,23 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       }
       if (u.goal && !(u.hideT > 0) && !(u.standT > 0)) {
         const dx = u.goal.x - u.x, dz = u.goal.z - u.z, d = Math.hypot(dx, dz);
-        if (d < 0.15 && u.goal.cover) {
+        if (u.route && (d < 0.5 || (u.goalT += dt) > 12)) {
+          // circuito: al llegar sigue al próximo punto (o se agacha un rato, de cara al medio del campo);
+          // si en 12 s no llegó (trabado), pasa al siguiente
+          if (u.goal.hold && d < 0.5) {
+            u.hideT = R(HOLD_TIME[0], HOLD_TIME[1]);
+            u.hideFace = u.goal.face;
+            u.s.crouch(true);
+          }
+          u.goal = null;
+        } else if (d < 0.15 && u.goal.cover) {
           // llegó al tacho: se agacha unos segundos
           u.hideT = R(HIDE_TIME[0], HIDE_TIME[1]);
           u.hideFace = u.goal.face;
           u.lastCover = u.goal.cover;
           u.goal = null;
           u.s.crouch(true);
-        } else if ((d < 0.4 && !u.goal.cover) || (u.goalT += dt) > 10) {
+        } else if (!u.route && ((d < 0.4 && !u.goal.cover) || (u.goalT += dt) > 10)) {
           u.goal = null;
           u.speed = R(SPEED[0], SPEED[1]);
         } else {
@@ -531,6 +624,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         }
       }
     }
+    u.moving = pace > 0.2; // (los demás lo usan para saber si chocaron contra alguien quieto)
     u.holder.position.set(u.x, groundHeight(u.x, u.z) - 0.03, u.z);
     u.s.update(dt, pace);
     // flecha sobre la cabeza de cada uno en juego: ~3 % del alto de la pantalla, esté cerca o lejos
@@ -567,6 +661,11 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         u.burst = 0;
         u.thinkT = R(0, 0.25);
         u.speed = R(SPEED[0], SPEED[1]);
+        u.wp = u.wp0;
+        u.goalT = 0;
+        u.bumpT = 0;
+        u.moving = false;
+        if (u.route0) u.route = u.route0; // (si se dio vuelta en la partida anterior)
         u.s.start();
         u.holder.visible = true;
         u.holder.rotation.y = u.heading;
@@ -586,9 +685,18 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     update(dt, playerOn) {
       if (!active) return;
       time += dt;
+      const pb = player();
+      you.x = pb.a.x;
+      you.z = pb.a.z;
+      you.on = true;
       for (const u of units) updateUnit(u, dt, playerOn);
       updateBalls(dt, playerOn);
       if (course.beacon.visible) course.beacon.material.opacity = 0.16 + 0.1 * Math.sin(time * 4);
+    },
+    /** Dónde están los jugadores de la computadora (para que vos no los atravieses) */
+    bodies() {
+      if (!active) return [];
+      return units.filter((u) => u.holder.visible).map((u) => ({ x: u.x, z: u.z, r: UNIT_R }));
     },
     /** Columna de luz sobre tu bandera (mientras estás eliminado) */
     showBeacon(on) { course.beacon.visible = !!on; },
@@ -615,8 +723,23 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       return best;
     },
     markHit,
-    /** Para las pruebas automáticas: los jugadores de la computadora */
+    /** Para las pruebas automáticas: los jugadores de la computadora y los obstáculos */
     testUnits: () => units,
+    testColliders: () => colliders,
+    /** Para las pruebas automáticas: tramos del circuito y lugares de salida que chocan con algo */
+    routeCheck: () => {
+      const bad = [];
+      for (const team of ['red', 'blue']) {
+        const r = CIRCUIT[team];
+        r.forEach(([x, z], i) => {
+          const [x2, z2] = r[(i + 1) % r.length];
+          if (blocked(x, z, BODY_R) || !inField(x, z, 0.6)) bad.push(`${team} punto ${i} (${x}, ${z})`);
+          if (!pathClear(x, z, x2, z2)) bad.push(`${team} tramo ${i}→${(i + 1) % r.length}`);
+        });
+        START[team].forEach(([x, z], i) => { if (blocked(x, z, BODY_R)) bad.push(`${team} salida ${i} (${x}, ${z})`); });
+      }
+      return bad;
+    },
     /** Para las pruebas automáticas: dónde está cada uno y cuántas bolas tiró */
     debug: () => ({ time, shots: { ...shots }, units: units.map((u) => ({ team: u.team, x: +u.x.toFixed(1), z: +u.z.toFixed(1), alive: u.alive, aiming: !!u.target, seen: u.seen, hiding: u.hideT > 0 })) }),
   };

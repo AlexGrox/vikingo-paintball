@@ -1,6 +1,6 @@
 /* ==========================================================================
    Jugador de paintball 3D: el que cruza corriendo (runners.js) y los del juego en equipo (squad.js;
-   el compañero lleva chaleco verde y brazalete rojo: opción ally de loadSoldier)
+   los compañeros llevan chaleco verde y brazalete rojo: opción ally de loadSoldier)
    - Modelo: «Character (Type Tactical Man 1)» de LokitoBlu, máscara «Paintball Mask» de Lud985 y
      rifle «Low Poly Colt M4A1» de puresaltt (Sketchfab, CC BY 4.0; los créditos figuran al pie de las páginas).
      Armado en Blender con los scripts de tools/soldado/ (chaleco negro, brazalete azul, tolva de la tienda,

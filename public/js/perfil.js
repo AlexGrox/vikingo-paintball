@@ -6,6 +6,7 @@
 import { el, modal } from './ui.js';
 import { getAccount, getProfile, loadProfile, saveProfile, googleButton, logout, displayName } from './cuenta.js';
 import { trackEvent } from './analytics.js';
+import { TEAM_SIZE } from './device.js';
 
 const loadAvatar = () => import('./avatar.js');
 
@@ -155,7 +156,7 @@ export function renderPerfil(b, ctx = {}) {
         tile(t.bajas, 'bajas tuyas'),
         tile(t.puntos, 'puntos'),
         tile(t.mejor, 'mejor puntaje'),
-        t.batallas ? null : el('p.help.perfil-none', {}, 'Todavía no tenés batallas guardadas. Jugá «Jugar en equipo 2 vs 2» desde la portada con tu cuenta y acá se van sumando.'),
+        t.batallas ? null : el('p.help.perfil-none', {}, `Todavía no tenés batallas guardadas. Jugá «Jugar en equipo ${TEAM_SIZE} vs ${TEAM_SIZE}» desde la portada con tu cuenta y acá se van sumando.`),
       ].filter(Boolean));
     };
     const host = el('div');
