@@ -12,6 +12,7 @@ import { updatePriceData } from './seo.js';
 import { initWalk } from './walk.js';
 import { initAnalytics, trackPage, trackEvent } from './analytics.js';
 import { initTeam } from './team.js';
+import { initLobby } from './lobby.js';
 import { floatMessage } from './screen-splats.js';
 import { isPageOnly, renderHomeLegal } from './legal.js';
 import { getProfile } from './cuenta.js';
@@ -321,6 +322,12 @@ async function start() {
     },
     onEnd: () => { walkMode?.setExitHandler(null); walkMode?.end(); endMusic(); }, // termina el recorrido y la música
     onResume: () => walkMode?.relock(), // seguir jugando después del cartel de salir
+  });
+
+  // «Jugar con amigos» (en línea): por ahora solo con ?amigos=1 o con un link de invitación (?sala=…)
+  initLobby({
+    startGame: (session, room, done) => import('./netgame.js').then((m) => m.startNetGame({ session, room, done, getScene: () => scene, walkMode, startMusic, endMusic, dismissWelcome }))
+      .catch((e) => { console.warn('Partida en línea no disponible', e); done(); }),
   });
 
   // resumen de disparos de la visita: un solo evento al salir o cambiar de pestaña (no uno por disparo)

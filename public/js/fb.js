@@ -62,6 +62,8 @@ let dbP = null;
 export function fbDb() {
   if (!dbP) {
     dbP = (async () => {
+      // primero la cuenta (si no, la base se conecta sin ella y las reglas la rechazan)
+      await fbAuth();
       const [app, D] = await Promise.all([fbApp(), import('firebase/database')]);
       const db = D.getDatabase(app);
       if (EMU) D.connectDatabaseEmulator(db, '127.0.0.1', 9000);
@@ -82,7 +84,8 @@ export function aliasProblem(a) {
   if (s.length > 16) return 'Puede tener hasta 16 letras.';
   if (/\s/.test(s)) return 'Sin espacios (podés usar guion o guion bajo).';
   const k = aliasKey(s);
-  if (!/^[a-z0-9_-]+$/.test(k)) return 'Solo letras, números, guion y guion bajo.';
+  // tildes, solo las del castellano: las reglas de la base comparan el alias con su clave (sin tildes)
+  if (!/^[A-Za-z0-9_\-ÁÉÍÓÚÜÑáéíóúüñ]+$/.test(s) || !/^[a-z0-9_-]+$/.test(k)) return 'Solo letras, números, guion y guion bajo.';
   if (BAD.some((w) => k.replace(/[_-]/g, '').includes(w))) return 'Elegí otro alias.';
   return '';
 }

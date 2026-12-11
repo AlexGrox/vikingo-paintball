@@ -223,7 +223,8 @@ const MALAS_PALABRAS = ['puto', 'puta', 'mierda', 'pija', 'concha', 'verga', 'ch
 /** ¿Alias válido? De 3 a 16 letras, números, guion o guion bajo, sin palabras ofensivas */
 function aliasOk(a) {
   const k = aliasKey(a);
-  return /^[a-z0-9_-]{3,16}$/.test(k) && !MALAS_PALABRAS.some((w) => k.replace(/[_-]/g, '').indexOf(w) >= 0);
+  // letras con tilde solo las del castellano (las reglas de Firebase comparan el alias con su clave sin tildes)
+  return /^[A-Za-z0-9_\-ÁÉÍÓÚÜÑáéíóúüñ]{3,16}$/.test(String(a || '')) && /^[a-z0-9_-]{3,16}$/.test(k) && !MALAS_PALABRAS.some((w) => k.replace(/[_-]/g, '').indexOf(w) >= 0);
 }
 /** Dueño del alias en Firebase (su UID) o '' si está libre */
 function aliasOwner(key) {
