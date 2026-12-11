@@ -37,6 +37,10 @@
      al terminar, «partida_fin» completa cómo terminó, la duración, las bajas y el resultado. Las que
      nadie cierra pasan solas a «Sin terminar» en la revisión diaria. La hoja «Resumen de partidas» cuenta
      cuántas hay por día, por mes y en total, con un gráfico (son fórmulas: se actualiza sola).
+   - Puntos, jerarquías y ranking: solo suman los jugadores con cuenta y alias. Cada batalla da además 10 puntos
+     por minuto jugado (hasta 50); si el jugador sube de jerarquía, la respuesta lo avisa. «ranking» entrega los
+     primeros 50 del mes o de siempre (alias, jerarquía, soldado y totales, nunca el correo), guardados 5 minutos.
+     «perfil» con partidas: true devuelve además las últimas 20 batallas del jugador («Mis partidas»).
    ========================================================================== */
 
 const CONFIG = {
@@ -69,7 +73,9 @@ const CONFIG = {
   HOJA_JUGADORES: 'Jugadores',   // totales por cuenta (se actualiza sola)
   MAX_BATALLAS_POR_DIA: 60,      // por cuenta (frena abusos)
   BATALLA_SEGUNDOS: 300,         // lo que dura una partida completa en la web
-  PUNTOS: { BAJA: 100, GANAR: 300, EMPATE: 100, ELIMINADO: -50 }, // la partida nunca da menos de 0
+  PUNTOS: { BAJA: 100, GANAR: 300, EMPATE: 100, ELIMINADO: -50, MINUTO: 10, MAX_MINUTOS: 50 }, // la partida nunca da menos de 0
+  RANKING_FILAS: 50,             // cuántos jugadores muestra el ranking del juego
+  RANKING_CACHE: 300,            // segundos que se guarda el ranking ya calculado
   // Registro de partidas (todas, con o sin cuenta)
   HOJA_SOLITARIO: 'Partidas en solitario', // contra la computadora («Jugar en equipo»)
   HOJA_AMIGOS: 'Partidas con amigos',      // en línea («Jugar con amigos»)
@@ -109,6 +115,7 @@ function doPost(e) {
   if (data.action === 'perfil_guardar') return out(perfilGuardar(data));
   if (data.action === 'partida_inicio') return out(partidaInicio(data));
   if (data.action === 'partida_fin') return out(partidaFin(data));
+  if (data.action === 'ranking') return out(ranking(data));
   return out({ ok: false, error: 'Acción desconocida.' });
 }
 
@@ -184,7 +191,8 @@ function loginFb(d) {
     const p = playerRow(sh, user.email);
     if (p.i >= 0) {
       const r = p.row;
-      alias = String(r[13] || '');
+      // el alias cuenta (para sumar puntos) solo si completó el registro: el apodo viejo, sin reservar, no
+      alias = r[17] instanceof Date ? String(r[13] || '') : '';
       // número de cuenta y forma de registro (la primera con la que entró); el nombre, si faltaba
       sh.getRange(p.i + 2, 21).setValue(user.uid);
       if (!r[16]) sh.getRange(p.i + 2, 17).setValue(user.forma);
@@ -228,6 +236,11 @@ function rankFor(points) {
   let name = CONFIG.JERARQUIAS[0][1];
   CONFIG.JERARQUIAS.forEach((j) => { if (Number(points) >= j[0]) name = j[1]; });
   return name;
+}
+/** La jerarquía que sigue y cuántos puntos faltan: { nombre, faltan } o null si ya es la última */
+function nextRank(points) {
+  const j = CONFIG.JERARQUIAS.find((x) => x[0] > (Number(points) || 0));
+  return j ? { nombre: j[1], faltan: j[0] - (Number(points) || 0) } : null;
 }
 /** Fila nueva de «Jugadores» (todo en cero) */
 function newPlayerRow(email, name) {
@@ -660,7 +673,10 @@ function notifyOwner(email, code, d, test) {
 }
 
 /* ---------- juego en equipo: batallas y puntajes ---------- */
-const COLUMNAS_BATALLAS = ['Fecha', 'E-mail', 'Nombre', 'Resultado', 'Bajas propias', 'Bajas de su equipo', 'Bajas del equipo azul', 'Veces eliminado', 'Duración (s)', 'Puntos'];
+const COLUMNAS_BATALLAS = ['Fecha', 'E-mail', 'Nombre', 'Resultado', 'Bajas propias', 'Bajas de su equipo', 'Bajas del equipo azul', 'Veces eliminado', 'Duración (s)', 'Puntos',
+  'Modo', 'Alias'];
+// columnas (desde 0): 0 fecha · 1 e-mail · 2 nombre · 3 resultado · 4 propias · 5 de su equipo · 6 del otro · 7 eliminado · 8 segundos · 9 puntos
+// · 10 modo («Solitario» o «Con amigos»; vacío en las viejas = Solitario) · 11 alias
 const COLUMNAS_JUGADORES = ['E-mail', 'Nombre', 'Batallas', 'Ganadas', 'Perdidas', 'Empates', 'Abandonadas', 'Bajas propias', 'Veces eliminado', 'Puntos', 'Mejor puntaje', 'Primera batalla', 'Última batalla', 'Alias', 'Personaje',
   'Jerarquía', 'Forma de registro', 'Fecha de registro', 'Tiempo jugado', 'Promociones', 'UID', 'Inventario'];
 // columnas (desde 0): 0 e-mail · 1 nombre · 2 batallas … 10 mejor puntaje · 11 primera · 12 última · 13 alias · 14 personaje (JSON)
@@ -671,12 +687,15 @@ function batallaInicio(d) {
   const cache = CacheService.getScriptCache();
   const email = cache.get('s_' + d.sid) || '';
   if (!email) return { ok: false, error: 'Tu sesión venció. Volvé a entrar con Google.', relogin: true };
+  const alias = cache.get('a_' + d.sid) || '';
+  if (!alias) return { ok: false, error: 'Elegí tu alias en «Mi perfil» para sumar puntos.', registro: true };
   const dayKey = 'bc_' + email + '_' + fmt(new Date(), 'yyyyMMdd');
   const count = Number(cache.get(dayKey) || 0);
   if (count >= CONFIG.MAX_BATALLAS_POR_DIA && email !== ownerEmail()) return { ok: false, error: 'Llegaste al máximo de batallas guardadas por hoy.' };
   cache.put(dayKey, String(count + 1), 21600);
   const token = Utilities.getUuid();
-  cache.put('b_' + token, JSON.stringify({ at: Date.now(), email: email, name: cache.get('n_' + d.sid) || '' }), 21600);
+  cache.put('b_' + token, JSON.stringify({ at: Date.now(), email: email, name: cache.get('n_' + d.sid) || '', alias: alias,
+    modo: d.modo === 'amigos' ? 'Con amigos' : 'Solitario' }), 21600);
   return { ok: true, token: token };
 }
 
@@ -702,14 +721,15 @@ function batallaFin(d) {
   const deaths = Math.min(int(d.eliminado, ownMax), blue);
   const result = abandoned ? 'Abandonada' : red > blue ? 'Ganada' : red < blue ? 'Perdida' : 'Empate';
   const P = CONFIG.PUNTOS;
-  const points = abandoned ? 0 : Math.max(0, own * P.BAJA + deaths * P.ELIMINADO + (result === 'Ganada' ? P.GANAR : result === 'Empate' ? P.EMPATE : 0));
+  const minutes = Math.min(P.MAX_MINUTOS, Math.floor(secs / 60) * P.MINUTO); // 10 por minuto jugado, hasta 50
+  const points = abandoned ? 0 : Math.max(0, own * P.BAJA + deaths * P.ELIMINADO + (result === 'Ganada' ? P.GANAR : result === 'Empate' ? P.EMPATE : 0) + minutes);
   const now = new Date();
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    getBattlesSheet().appendRow([now, cell(b.email), cell(b.name), result, own, red, blue, deaths, secs, points]);
+    getBattlesSheet().appendRow([now, cell(b.email), cell(b.name), result, own, red, blue, deaths, secs, points, b.modo || 'Solitario', cell(b.alias || '')]);
     const total = addToPlayer(b.email, b.name, result, own, deaths, points, now, secs);
-    return { ok: true, puntos: points, resultado: result, total: total };
+    return { ok: true, puntos: points, porMinutos: abandoned ? 0 : minutes, resultado: result, total: total };
   } finally {
     lock.releaseLock();
   }
@@ -742,11 +762,19 @@ function addToPlayer(email, name, result, own, deaths, points, now, secs) {
   row[18] = (Number(row[18]) || 0) + (Number(secs) || 0) / 86400;
   if (i >= 0) sh.getRange(i + 2, 1, 1, n).setValues([row]);
   else sh.appendRow(row);
-  return { batallas: row[2], ganadas: row[3], puntos: row[9], mejor: row[10], record: prevBattles > 0 && points > prevBest };
+  const before = rankFor(row[9] - points);
+  return { batallas: row[2], ganadas: row[3], puntos: row[9], mejor: row[10], record: prevBattles > 0 && points > prevBest,
+    jerarquia: row[15], ascenso: row[15] !== before ? row[15] : '', siguiente: nextRank(row[9]) };
 }
 
 function getBattlesSheet() {
-  return headedSheet(CONFIG.HOJA_BATALLAS, COLUMNAS_BATALLAS, { A: 'dd/MM/yyyy HH:mm' });
+  const sh = headedSheet(CONFIG.HOJA_BATALLAS, COLUMNAS_BATALLAS, { A: 'dd/MM/yyyy HH:mm' });
+  // la hoja se creó antes de las columnas «Modo» y «Alias»: se agregan los encabezados (una sola vez)
+  const n = COLUMNAS_BATALLAS.length;
+  if (sh.getLastColumn() < n || sh.getRange(1, n).getValue() !== COLUMNAS_BATALLAS[n - 1]) {
+    sh.getRange(1, 1, 1, n).setValues([COLUMNAS_BATALLAS]).setFontWeight('bold').setBackground('#e8b13a');
+  }
+  return sh;
 }
 function getPlayersSheet() {
   const formats = { L: 'dd/MM/yyyy HH:mm', M: 'dd/MM/yyyy HH:mm', R: 'dd/MM/yyyy HH:mm', S: '[h]:mm:ss' };
@@ -968,7 +996,88 @@ function perfil(d) {
     jerarquia: rankFor(num(9)),
     totales: { batallas: num(2), ganadas: num(3), perdidas: num(4), empates: num(5), bajas: num(7), eliminado: num(8), puntos: num(9), mejor: num(10),
       segundos: Math.round(num(18) * 86400) },
+    siguiente: nextRank(num(9)),
+    partidas: d.partidas ? lastBattles(email, 20) : undefined,
   };
+}
+
+/** Las últimas batallas de una cuenta, de la más nueva a la más vieja («Mis partidas») */
+function lastBattles(email, max) {
+  const sh = getBattlesSheet();
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  const emails = sh.getRange(2, 2, last - 1, 1).getValues();
+  const rows = [];
+  for (let i = emails.length - 1; i >= 0 && rows.length < max; i--) {
+    if (String(emails[i][0]).toLowerCase() === email) rows.push(i + 2);
+  }
+  return rows.map((r) => {
+    const v = sh.getRange(r, 1, 1, COLUMNAS_BATALLAS.length).getValues()[0];
+    return { fecha: v[0] instanceof Date ? v[0].getTime() : 0, modo: String(v[10] || 'Solitario'), resultado: String(v[3]),
+      bajas: Number(v[4]) || 0, eliminado: Number(v[7]) || 0, segundos: Number(v[8]) || 0, puntos: Number(v[9]) || 0 };
+  });
+}
+
+/** Ranking del juego: vista 'mes' (este mes, sale de «Batallas») o 'historico' (de «Jugadores»).
+ *  Solo jugadores registrados (con alias). Orden: puntos, después ganadas, después tiempo jugado.
+ *  Nunca sale el correo. Queda guardado unos minutos para no leer la planilla en cada visita. */
+function ranking(d) {
+  const vista = d.vista === 'historico' ? 'historico' : 'mes';
+  const mes = fmt(new Date(), 'yyyyMM');
+  const cache = CacheService.getScriptCache();
+  const key = 'rk_' + vista + '_' + mes;
+  const hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  const players = getPlayersSheet();
+  const last = players.getLastRow();
+  const n = COLUMNAS_JUGADORES.length;
+  const rows = last > 1 ? players.getRange(2, 1, last - 1, n).getValues() : [];
+  const times = last > 1 ? players.getRange(2, 19, last - 1, 1).getDisplayValues() : [];
+  const bySecs = (t) => { const m = String(t).match(/^(\d+):(\d{2}):(\d{2})$/); return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0; };
+  const people = {}; // e-mail → jugador registrado
+  rows.forEach((r, i) => {
+    if (!(r[17] instanceof Date) || !String(r[13] || '').trim()) return;
+    let avatar = null;
+    try { avatar = r[14] ? JSON.parse(String(r[14])) : null; } catch (e) { avatar = null; }
+    people[String(r[0]).toLowerCase()] = { alias: String(r[13]).replace(/^'/, ''), jerarquia: rankFor(r[9]), avatar: avatar,
+      puntos: Number(r[9]) || 0, ganadas: Number(r[3]) || 0, batallas: Number(r[2]) || 0, segundos: bySecs(times[i][0]) };
+  });
+  let list;
+  if (vista === 'historico') {
+    list = Object.keys(people).map((e) => people[e]).filter((p) => p.batallas > 0);
+  } else {
+    const sh = getBattlesSheet();
+    const lb = sh.getLastRow();
+    const data = lb > 1 ? sh.getRange(2, 1, lb - 1, 10).getValues() : [];
+    const sum = {};
+    data.forEach((r) => {
+      if (!(r[0] instanceof Date) || fmt(r[0], 'yyyyMM') !== mes) return;
+      const e = String(r[1]).toLowerCase();
+      if (!people[e]) return;
+      const s = sum[e] || (sum[e] = { alias: people[e].alias, jerarquia: people[e].jerarquia, avatar: people[e].avatar, puntos: 0, ganadas: 0, batallas: 0, segundos: 0 });
+      s.puntos += Number(r[9]) || 0;
+      s.ganadas += r[3] === 'Ganada' ? 1 : 0;
+      s.batallas += 1;
+      s.segundos += Number(r[8]) || 0;
+    });
+    list = Object.keys(sum).map((e) => sum[e]);
+  }
+  list.sort((a, b) => b.puntos - a.puntos || b.ganadas - a.ganadas || b.segundos - a.segundos || a.alias.localeCompare(b.alias));
+  // puesto compartido si empatan en todo
+  let pos = 0;
+  list.forEach((p, i) => {
+    const prev = list[i - 1];
+    if (!prev || prev.puntos !== p.puntos || prev.ganadas !== p.ganadas || prev.segundos !== p.segundos) pos = i + 1;
+    p.pos = pos;
+  });
+  const res = { ok: true, vista: vista, mes: mes, total: list.length, filas: list.slice(0, CONFIG.RANKING_FILAS),
+    puestos: {}, actualizado: Date.now() };
+  // puesto de cada alias (para «Tu puesto» aunque no esté entre los primeros)
+  list.forEach((p) => { res.puestos[aliasKey(p.alias)] = [p.pos, p.puntos]; });
+  let txt = JSON.stringify(res);
+  if (txt.length > 95000) { res.puestos = {}; txt = JSON.stringify(res); }
+  try { cache.put(key, txt, CONFIG.RANKING_CACHE); } catch (e) { /* muy grande para la caché: se calcula cada vez */ }
+  return res;
 }
 
 /** Guarda el alias, el soldado y (al completar el registro) si acepta promociones.
@@ -1016,7 +1125,7 @@ function perfilGuardar(d) {
     while (row.length < n) row.push('');
     if (p.i >= 0) sh.getRange(p.i + 2, 1, 1, n).setValues([row.slice(0, n)]);
     else sh.appendRow(row.slice(0, n));
-    cache.put('a_' + d.sid, apodo, 21600);
+    if (row[17] instanceof Date) cache.put('a_' + d.sid, apodo, 21600);
     let saved = null;
     try { saved = row[14] ? JSON.parse(String(row[14])) : null; } catch (e) { saved = null; }
     return { ok: true, apodo: apodo, avatar: saved, registrado: row[17] instanceof Date };

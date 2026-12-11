@@ -18,7 +18,7 @@
 import { el, modal, toast } from './ui.js';
 import { trackEvent } from './analytics.js';
 import { floatMessage } from './screen-splats.js';
-import { accountPanel, getAccount, battleStart, battleEnd, loadProfile, matchStart, matchEnd } from './cuenta.js';
+import { accountPanel, getAccount, battleStart, battleEnd, loadProfile, matchStart, matchEnd, rankOf } from './cuenta.js';
 import { openAvatarDialog } from './perfil.js';
 import { TEAM_SIZE, IS_MOBILE } from './device.js';
 
@@ -348,23 +348,32 @@ function resultDialog(result, score, mine, saved) {
   const title = { ganado: '🏆 ¡Ganó tu equipo!', perdido: 'Ganó el equipo azul', empate: '¡Empate!' }[result];
   // puntos y totales del jugador (con cuenta de Google); se completan cuando responde el registro
   const acc = getAccount();
-  const save = el('p.battle-save', {}, acc ? 'Guardando tu batalla…' : 'Entrá con Google al empezar la próxima y tus batallas y puntajes quedan guardados.');
+  const save = el('p.battle-save', {}, acc ? 'Guardando tu batalla…' : 'Creá tu cuenta gratis (o entrá) al empezar la próxima: así sumás puntos, subís de jerarquía y aparecés en el ranking.');
+  const promo = el('div.battle-rank');
   const n = (v) => Number(v || 0).toLocaleString('es-AR');
   saved.then((r) => {
     if (!r) { if (acc) save.textContent = 'Esta batalla no se pudo guardar.'; return; }
     const t = r.total || {};
     save.replaceChildren(
-      'Sumaste ', el('strong', {}, `${n(r.puntos)} puntos`), '. ',
+      'Sumaste ', el('strong', {}, `${n(r.puntos)} puntos`), r.porMinutos ? ` (${n(r.porMinutos)} por los minutos jugados)` : '', '. ',
       t.record ? el('strong', {}, '¡Nuevo récord! ') : '',
       `Llevás ${n(t.batallas)} ${t.batallas === 1 ? 'batalla' : 'batallas'} (${n(t.ganadas)} ganadas) y ${n(t.puntos)} puntos en total.`
     );
+    const rk = rankOf(t.puntos);
+    if (t.ascenso) {
+      promo.replaceChildren(el('p.rank-up', {}, el('span.rank-up-icon', { 'aria-hidden': 'true' }, rk.icon), ' ¡Ascendiste a ', el('strong', {}, t.ascenso), '!'));
+      trackEvent('ascenso', { jerarquia: t.ascenso });
+    } else if (t.siguiente) {
+      promo.replaceChildren(el('p.help', {}, `${rk.icon} Sos ${rk.name}: te faltan ${n(t.siguiente.faltan)} puntos para ${t.siguiente.nombre}.`));
+    }
   });
   modal({
     title,
     body: el('div.voucher-intro', {},
       el('p', {}, `${tally} ${own}`),
       save,
-      acc ? el('p.help', {}, 'Tus totales y tu soldado están en ', el('a', { href: '/perfil/' }, 'Mi perfil'), '.') : null,
+      promo,
+      acc ? el('p.help', {}, 'Tus partidas y tu soldado están en ', el('a', { href: '/perfil/' }, 'Mi perfil'), '. Mirá cómo vas en el ', el('a', { href: '/ranking/#juego' }, 'ranking del juego'), '.') : null,
       el('p.help', {}, '¿Querés vivirlo de verdad? Reservá tu partida en Vikingo Paintball.')
     ),
     actions: [

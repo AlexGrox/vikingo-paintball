@@ -82,12 +82,15 @@ function keyFromUrl() {
 }
 const urlFor = (key) => (key ? `/${key}/` : '/');
 
-/** Navegar sin recargar: actualiza la barra del navegador y viaja con la cámara */
-function navigate(key) {
-  const target = urlFor(key);
-  if (location.pathname !== target || location.hash) history.pushState(null, '', target);
+/** Navegar sin recargar: actualiza la barra del navegador y viaja con la cámara.
+ *  frag: una parte de la sección («#juego» abre la pestaña «En el juego» del Ranking) */
+function navigate(key, frag = '') {
+  const target = urlFor(key) + frag;
+  if (location.pathname + location.hash !== target) history.pushState(null, '', target);
   route();
 }
+/** «#juego» y parecidos (no los enlaces antiguos «#/seccion») se conservan en la dirección */
+const keptFrag = () => (/^#[\w-]+$/.test(location.hash) ? location.hash : '');
 
 function route() {
   const key = keyFromUrl();
@@ -99,8 +102,8 @@ function route() {
   }
   const valid = key && store.content.sections[key];
   // enlaces antiguos (#/juegos) o direcciones desconocidas → dirección limpia
-  const clean = urlFor(valid ? key : null);
-  if (location.pathname !== clean || location.hash) history.replaceState(null, '', clean);
+  const clean = urlFor(valid ? key : null) + (valid ? keptFrag() : '');
+  if (location.pathname + location.hash !== clean) history.replaceState(null, '', clean);
   if (valid) goToSection(key);
   else goHome();
 }
@@ -235,13 +238,13 @@ async function start() {
     if (a.target === '_blank' || a.closest('.ql-editor')) return;
     const href = a.getAttribute('href');
     if (href === '#') { e.preventDefault(); return; }
-    const m = href.match(/^\/?#\/([\w-]*)$/) || href.match(/^\/([\w-]*)\/?$/);
+    const m = href.match(/^\/?#\/([\w-]*)$/) || href.match(/^\/([\w-]*)\/?(#[\w-]+)?$/);
     if (!m) return;
     const key = m[1] || null;
     if (key && !store.content.sections[key] && key !== 'admin') return; // otra página real del sitio
     e.preventDefault();
     navOrigin = 'enlace';
-    navigate(key);
+    navigate(key, (key && m[2]) || '');
   });
 
   // Escena 3D (antes de enrutar, para que la primera sección ya aparezca en su estación)
@@ -289,7 +292,7 @@ async function start() {
   // Entrada directa a una sección (/tienda/ o #/tienda): colocar la cámara allí sin viaje
   const initialKey = keyFromUrl();
   if (scene && initialKey && store.content.sections[initialKey]) {
-    history.replaceState(null, '', urlFor(initialKey));
+    history.replaceState(null, '', urlFor(initialKey) + keptFrag());
     document.body.classList.add('in-section');
     home.inert = true;
     if (!isPageOnly(initialKey)) {

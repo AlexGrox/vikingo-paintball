@@ -7,6 +7,7 @@
      (mapa de degradé según la luz de cada píxel, así se conservan las costuras y los pliegues) y las piezas
      lisas (máscara, rifle, tolva) cambian sus colores de vértice. Nada se descarga de más.
    - avatarViewer(): el soldado en su propio lienzo, que gira al arrastrarlo con el mouse o el dedo.
+   - avatarSnapshots(): fotos chicas (busto) de varios avatares con un solo lienzo (ranking del juego).
    ========================================================================== */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -435,6 +436,79 @@ export function dressFirstPerson(root, avatar) {
 }
 
 /* ---------- visor 3D que gira al arrastrarlo ---------- */
+/** Escena con la luz del visor (ambiente suave, sol y contraluz) */
+function studio(renderer) {
+  const scene = new THREE.Scene();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.6;
+  scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x4a3f2c, 1.1));
+  const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
+  sun.position.set(2.5, 4, 3.5);
+  const rim = new THREE.DirectionalLight(0xbcd4ff, 1.4);
+  rim.position.set(-3, 2.5, -3);
+  scene.add(sun, rim);
+  return { scene, pmrem };
+}
+/** Pose del visor: corriendo con el rifle cruzado, a un cuarto de la zancada (start() elige la fase al azar: se fija) */
+function posed(s) {
+  const rnd = Math.random;
+  Math.random = () => 0.25;
+  try { s.start(); } finally { Math.random = rnd; }
+  s.update(0.05, 0);
+  return s;
+}
+
+/** Fotos (data URL, cuadradas de size px) del busto del soldado con cada avatar, en el mismo orden.
+ *  Un solo lienzo para todas; los avatares repetidos se fotografían una vez. Las llamadas van en fila. */
+let snapQueue = Promise.resolve();
+export function avatarSnapshots(avatars, size = 88, view = SNAP_VIEW) {
+  const job = snapQueue.then(() => snapAll(avatars, size, view));
+  snapQueue = job.catch(() => {});
+  return job;
+}
+// encuadre del busto: la cámara mira a la cabeza (el soldado corre inclinado), desde adelante y un poco de costado
+const SNAP_VIEW = { yaw: 0.5, dist: 2.2, up: 0.12, below: 0.1, fov: 24 };
+async function snapAll(avatars, size, view) {
+  const canvas = document.createElement('canvas');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+  try {
+    renderer.setPixelRatio(1);
+    renderer.setSize(size, size, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    const { scene, pmrem } = studio(renderer);
+    const camera = new THREE.PerspectiveCamera(view.fov, 1, 0.1, 30);
+    const s = posed(await loadSoldier({ ally: true }));
+    s.root.rotation.y = view.yaw;
+    scene.add(s.root);
+    s.root.updateMatrixWorld(true);
+    let head = null;
+    s.root.traverse((o) => { if (!head && o.isBone && /head/i.test(o.name)) head = o; });
+    const h = head ? head.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, 1.5, 0);
+    const look = new THREE.Vector3(h.x, h.y - view.below, h.z);
+    camera.position.set(h.x, h.y + view.up, h.z + view.dist);
+    camera.lookAt(look);
+    const done = new Map();
+    const out = [];
+    for (const a of avatars) {
+      const av = sanitizeAvatar(a);
+      const key = JSON.stringify(av);
+      if (!done.has(key)) {
+        await dressAvatar(s.root, av);
+        renderer.render(scene, camera);
+        done.set(key, canvas.toDataURL('image/png'));
+      }
+      out.push(done.get(key));
+    }
+    pmrem.dispose();
+    return out;
+  } finally {
+    renderer.dispose();
+    renderer.forceContextLoss();
+  }
+}
+
 /** Devuelve { el, set(avatar), dispose() }. El lienzo se libera solo cuando sale de la página. */
 export function avatarViewer(avatar = DEFAULT_AVATAR) {
   const wrap = document.createElement('div');
@@ -457,16 +531,7 @@ export function avatarViewer(avatar = DEFAULT_AVATAR) {
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  const scene = new THREE.Scene();
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.6;
-  scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x4a3f2c, 1.1));
-  const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
-  sun.position.set(2.5, 4, 3.5);
-  const rim = new THREE.DirectionalLight(0xbcd4ff, 1.4);
-  rim.position.set(-3, 2.5, -3);
-  scene.add(sun, rim);
+  const { scene, pmrem } = studio(renderer);
   // piso: un disco suave debajo de los pies
   const g = document.createElement('canvas');
   g.width = g.height = 128;
@@ -540,13 +605,7 @@ export function avatarViewer(avatar = DEFAULT_AVATAR) {
 
   loadSoldier({ ally: true }).then((s) => {
     if (!alive) return;
-    soldier = s;
-    // pose: corriendo con el rifle cruzado, a un cuarto de la zancada (se ven la máscara, el arma y la tolva).
-    // start() elige la fase al azar: se fija por un momento
-    const rnd = Math.random;
-    Math.random = () => 0.25;
-    try { s.start(); } finally { Math.random = rnd; }
-    s.update(0.05, 0);
+    soldier = posed(s); // se ven la máscara, el arma y la tolva
     turn.add(s.root);
     hint.textContent = 'Arrastrá para girarlo';
     return apply();

@@ -1067,3 +1067,47 @@ table.data tr:first-child .row-move .icon-btn:first-child, table.data tr:last-ch
 }
 .form-grid .settings-sub { margin: 10px 0 -4px; padding-top: 14px; border-top: 1px solid var(--line); font-family: var(--font-ui); font-size: 18px; letter-spacing: .06em; color: var(--accent); }
 .form-grid input[type="checkbox"], .toggle input[type="checkbox"] { accent-color: var(--accent); }
+
+/* ---------- Ranking: pestañas «En la cancha» / «En el juego» ---------- */
+.rk-tabs { display: flex; gap: 8px; margin: 0 0 18px; border-bottom: 1px solid var(--line); }
+.rk-tab { padding: 10px 18px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); font-family: var(--font-ui); font-size: 18px; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; margin-bottom: -1px; }
+.rk-tab:hover { color: var(--text, #fff); }
+.rk-tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.rk-intro { margin: 0 0 12px; }
+.rk-views { display: flex; gap: 6px; margin: 0 0 12px; }
+.rk-view { padding: 7px 16px; border-radius: 999px; border: 1px solid var(--line-strong); background: transparent; color: var(--muted); font: inherit; font-size: 15px; cursor: pointer; }
+.rk-view[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.rk-period { margin: 0 0 8px; color: var(--muted); font-size: 15px; }
+.rk-mine { margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; background: rgba(232,177,58,.1); border: 1px solid rgba(232,177,58,.35); }
+table.rk-table td { padding: 8px 12px; vertical-align: middle; }
+table.rk-table th { white-space: nowrap; }
+.rk-pos { font-family: var(--font-ui); font-size: 20px; width: 2.4em; text-align: center; }
+.rk-who { display: flex; align-items: center; gap: 10px; min-width: 190px; }
+.rk-av { flex: 0 0 44px; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: radial-gradient(circle at 50% 35%, rgba(232,177,58,.22), rgba(0,0,0,.25)); border: 1px solid var(--line); }
+.rk-thumb { display: block; width: 44px; height: 44px; }
+.rk-name { line-height: 1.2; }
+.rk-badge { font-size: 18px; }
+.rk-rank { display: block; color: var(--muted); font-size: 13px; }
+.rk-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rk-table td.rk-num:nth-child(3) { color: var(--accent); font-weight: 700; }
+table.data tr.rk-me { background: rgba(232,177,58,.12); }
+.rk-note { margin-top: 10px; }
+@media (max-width: 560px) {
+  table.rk-table td, table.rk-table th { padding: 7px 6px; font-size: 15px; }
+  .rk-who { min-width: 150px; gap: 7px; }
+  .rk-tab { padding: 8px 12px; font-size: 16px; }
+}
+
+/* ---------- Final de la batalla: ascenso ---------- */
+.rank-up { margin: 10px 0; padding: 10px 14px; border-radius: 12px; font-size: 19px; text-align: center; background: linear-gradient(90deg, rgba(232,177,58,.25), rgba(232,177,58,.08)); border: 1px solid var(--accent); animation: rank-up-in .6s ease-out; }
+.rank-up-icon { font-size: 28px; vertical-align: -4px; }
+@keyframes rank-up-in { from { transform: scale(.85); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* ---------- Mi perfil: «Mis partidas» ---------- */
+table.games-table td { padding: 8px 10px; white-space: nowrap; }
+table.games-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.game-res { font-weight: 600; }
+.game-res.win { color: #7bd88f; }
+.game-res.loss { color: #f08a7e; }
+.game-res.tie { color: #e8d27b; }
+.game-res.quit { color: var(--muted); }

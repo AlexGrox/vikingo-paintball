@@ -165,6 +165,20 @@ export function renderPerfil(b, ctx = {}) {
         t.batallas ? null : el('p.help.perfil-none', {}, `Todavía no tenés batallas guardadas. Jugá «Jugar en equipo ${TEAM_SIZE} vs ${TEAM_SIZE}» desde la portada con tu cuenta y acá se van sumando.`),
       ].filter(Boolean));
     };
+    const games = el('div.perfil-games', { 'aria-live': 'polite' });
+    const drawGames = (list) => {
+      if (!list) { games.replaceChildren(el('p.help', {}, 'Cargando tus partidas…')); return; }
+      if (!list.length) { games.replaceChildren(el('p.help', {}, 'Acá vas a ver tus últimas 20 batallas.')); return; }
+      games.replaceChildren(el('div.table-wrap', {}, el('table.data.games-table', {},
+        el('thead', {}, el('tr', {}, ...['Fecha', 'Modo', 'Resultado', 'Bajas', 'Duración', 'Puntos'].map((h) => el('th', { scope: 'col' }, h)))),
+        el('tbody', {}, ...list.map((g) => el('tr', {},
+          el('td', {}, fmtDate(g.fecha)),
+          el('td', {}, g.modo === 'Con amigos' ? '👥 Con amigos' : '🤖 Solitario'),
+          el('td', {}, el('span.game-res.' + resClass(g.resultado), {}, g.resultado)),
+          el('td.num', {}, fmtInt(g.bajas)),
+          el('td.num', {}, fmtTime(g.segundos)),
+          el('td.num', {}, el('strong', {}, fmtInt(g.puntos)))))))));
+    };
     const host = el('div');
     let editor = null;
     const mount = () => { editor = avatarEditor({ onSaved: drawHello }); host.replaceChildren(editor.el); };
@@ -177,23 +191,38 @@ export function renderPerfil(b, ctx = {}) {
       stats,
       el('h2', {}, 'Tu soldado y tu alias'),
       el('p.help', {}, 'Arrastralo con el mouse o el dedo para verlo de todos lados. El arma, la tolva y los guantes que elijas los ves también al jugar.'),
-      host);
+      host,
+      el('h2', {}, 'Mis partidas'),
+      games,
+      el('p.help', {}, 'Mirá cómo vas contra los demás en el ', el('a', { href: '/ranking/#juego' }, 'ranking del juego'), '.'));
     drawStats(own ? cached.totales : null);
+    drawGames(own && cached.partidas ? cached.partidas : null);
     if (own) mount();
-    loadProfile().then((np) => {
+    loadProfile({ partidas: true }).then((np) => {
       drawStats(np.totales);
+      drawGames(np.partidas || []);
       drawHello();
       const changed = !own || np.apodo !== cached.apodo || JSON.stringify(np.avatar) !== JSON.stringify(cached.avatar);
       if (!editor || (changed && !editor.isDirty())) mount();
     }).catch((e) => {
       if (!getAccount()) { render(); return; } // venció la sesión y no se pudo renovar: vuelve a pedir que entre
       stats.replaceChildren(el('p.voucher-err', {}, e.message));
+      games.replaceChildren();
       if (!editor) mount();
     });
   }
   render();
   return wrap;
 }
+
+/** «11/12 18:30» */
+function fmtDate(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const p2 = (v) => String(v).padStart(2, '0');
+  return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+const resClass = (r) => ({ Ganada: 'win', Perdida: 'loss', Empate: 'tie' }[r] || 'quit');
 
 /** Tiempo jugado: «1 h 05 min» o «12 min» */
 function fmtTime(secs) {

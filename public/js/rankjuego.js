@@ -1,0 +1,107 @@
+/* ==========================================================================
+   Ranking «En el juego» (pestaña de la sección Ranking): automático, sale de la planilla
+   (acción «ranking» del Apps Script). Dos vistas: «Este mes» e «Histórico».
+   Orden: puntos, después ganadas, después tiempo jugado. Columnas: puesto, insignia,
+   alias, soldado en miniatura, puntos, ganadas, partidas y tiempo jugado. Nunca el correo.
+   ========================================================================== */
+import { el } from './ui.js';
+import { gameRanking, RANKS, getAccount, getProfile } from './cuenta.js';
+import { aliasKey } from './fb.js';
+
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const n = (v) => Number(v || 0).toLocaleString('es-AR');
+const cache = {}; // vista → respuesta (mientras dure la visita)
+
+/** «3 h 05 min», «12 min» */
+export function fmtTime(secs) {
+  const m = Math.round((Number(secs) || 0) / 60);
+  return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
+}
+
+/** El panel de la pestaña (se arma una vez y carga la vista elegida) */
+export function gameRankingPanel() {
+  const root = el('div.rk-juego');
+  const body = el('div.rk-body', { 'aria-live': 'polite' });
+  const views = [['mes', 'Este mes'], ['historico', 'Histórico']];
+  const btns = views.map(([k, label]) => el('button.rk-view', { type: 'button', 'aria-pressed': 'false', onclick: () => show(k) }, label));
+  root.append(
+    el('p.rk-intro', {}, 'Los mejores del juego «Jugar en equipo» de esta página. Para aparecer, ',
+      el('a', { href: '/perfil/' }, 'creá tu cuenta'), ' y jugá: cada batalla suma puntos.'),
+    el('div.rk-views', { role: 'group', 'aria-label': 'Período' }, ...btns),
+    body
+  );
+  let current = '';
+  async function show(vista) {
+    current = vista;
+    views.forEach(([k], i) => btns[i].setAttribute('aria-pressed', String(k === vista)));
+    body.replaceChildren(el('p.help', {}, 'Cargando el ranking…'));
+    try {
+      const r = cache[vista] || (cache[vista] = await gameRanking(vista));
+      if (current !== vista) return;
+      body.replaceChildren(...render(r));
+    } catch (e) {
+      delete cache[vista];
+      if (current !== vista) return;
+      body.replaceChildren(el('p.voucher-err', {}, e.message), el('button.link-btn', { type: 'button', onclick: () => show(vista) }, 'Probar de nuevo'));
+    }
+  }
+  show('mes');
+  return root;
+}
+
+function render(r) {
+  const out = [];
+  if (r.vista === 'mes' && r.mes) {
+    const m = MESES[Number(String(r.mes).slice(4)) - 1] || '';
+    out.push(el('p.rk-period', {}, `Ranking de ${m} de ${String(r.mes).slice(0, 4)}: arranca de cero cada mes.`));
+  }
+  // tu puesto (con cuenta y alias), aunque no estés entre los primeros
+  const acc = getAccount(), p = getProfile();
+  const mine = p && acc && p.email === acc.email && p.registrado && p.apodo ? aliasKey(p.apodo) : '';
+  if (mine) {
+    const pos = r.puestos && r.puestos[mine];
+    out.push(el('p.rk-mine', {}, pos ? ['Tu puesto: ', el('strong', {}, `${pos[0]}.º`), ` de ${n(r.total)}, con ${n(pos[1])} puntos.`]
+      : r.vista === 'mes' ? 'Todavía no jugaste este mes: tu primera batalla te pone en la tabla.' : 'Jugá tu primera batalla para aparecer en la tabla.'));
+  }
+  if (!r.filas || !r.filas.length) {
+    out.push(el('p.empty', {}, r.vista === 'mes' ? 'Este mes todavía nadie jugó con cuenta. ¡Podés ser el primero!' : 'Todavía nadie jugó con cuenta. ¡Podés ser el primero!'));
+    return out;
+  }
+  const thumbs = [];
+  const rows = r.filas.map((f) => {
+    const icon = (RANKS.find((x) => x.name === f.jerarquia) || RANKS[0]).icon;
+    const img = el('img.rk-thumb', { alt: '', width: 44, height: 44, loading: 'lazy', hidden: true });
+    thumbs.push([img, f.avatar]);
+    const me = mine && aliasKey(f.alias) === mine;
+    return el('tr' + (me ? '.rk-me' : ''), {},
+      el('td.rk-pos', {}, f.pos <= 3 ? ['🥇', '🥈', '🥉'][f.pos - 1] : `${f.pos}`),
+      el('td.rk-who', {},
+        el('span.rk-av', {}, img),
+        el('span.rk-name', {}, el('span.rk-badge', { title: f.jerarquia || '', 'aria-label': f.jerarquia || '' }, icon), ' ', el('strong', {}, f.alias),
+          el('small.rk-rank', {}, f.jerarquia || ''))),
+      el('td.rk-num', {}, n(f.puntos)),
+      el('td.rk-num', {}, n(f.ganadas)),
+      el('td.rk-num', {}, n(f.batallas)),
+      el('td.rk-num.rk-time', {}, fmtTime(f.segundos)));
+  });
+  out.push(el('div.table-wrap', {}, el('table.data.rk-table', {},
+    el('thead', {}, el('tr', {},
+      el('th', { scope: 'col' }, '#'), el('th', { scope: 'col' }, 'Jugador'), el('th', { scope: 'col' }, 'Puntos'),
+      el('th', { scope: 'col' }, 'Ganadas'), el('th', { scope: 'col' }, 'Partidas'), el('th', { scope: 'col' }, 'Tiempo jugado'))),
+    el('tbody', {}, ...rows))));
+  out.push(el('p.help.rk-note', {}, 'Orden: puntos; si empatan, partidas ganadas; si siguen empatados, tiempo jugado. Se actualiza cada 5 minutos.'));
+  drawThumbs(thumbs);
+  return out;
+}
+
+/** Soldados en miniatura: un solo visor 3D saca la foto de cada avatar (los repetidos se reusan) */
+async function drawThumbs(list) {
+  if (!list.length) return;
+  try {
+    const { avatarSnapshots } = await import('./avatar.js');
+    const urls = await avatarSnapshots(list.map(([, a]) => a), 88);
+    list.forEach(([img], i) => { if (urls[i]) { img.src = urls[i]; img.hidden = false; } });
+  } catch (e) {
+    console.warn('Miniaturas no disponibles', e);
+  }
+}

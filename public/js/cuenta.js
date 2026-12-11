@@ -18,7 +18,7 @@
 import { store } from './store.js';
 import { el } from './ui.js';
 import { trackEvent } from './analytics.js';
-import { fbAuth, aliasKey, aliasProblem, aliasOwner, claimAlias, releaseAlias } from './fb.js';
+import { fbAuth, aliasKey, aliasProblem, aliasOwner, claimAlias, releaseAlias, TEST_API } from './fb.js';
 
 const SESS_KEY = 'vp_cuenta';
 const PROFILE_KEY = 'vp_perfil';
@@ -28,7 +28,7 @@ const SESS_MS = 6 * 3600000 - 60000; // la sesión del registro dura 6 horas
 const IN_APP = /Instagram|FBAN|FBAV|FB_IAB|Line\/|; wv\)|TikTok|musical_ly|Snapchat|Twitter/i.test(navigator.userAgent);
 const MAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const url = () => String(store.content.site?.voucherUrl || '').trim();
+const url = () => TEST_API || String(store.content.site?.voucherUrl || '').trim();
 
 async function api(action, data = {}) {
   if (!url()) throw new Error('El registro de partidas no está disponible.');
@@ -122,19 +122,22 @@ function setProfile(p) {
   try { p ? localStorage.setItem(PROFILE_KEY, JSON.stringify(p)) : localStorage.removeItem(PROFILE_KEY); } catch { /* modo privado */ }
   window.dispatchEvent(new CustomEvent('vp-perfil', { detail: p }));
 }
-/** Trae el perfil del registro (con sesión). Devuelve el perfil o lanza un error con el mensaje para mostrar. */
-export async function loadProfile() {
+/** Trae el perfil del registro (con sesión). partidas: también «Mis partidas» (las últimas 20).
+ *  Devuelve el perfil o lanza un error con el mensaje para mostrar. */
+export async function loadProfile({ partidas = false } = {}) {
   let acc = await ensureSession();
   if (!acc) throw new Error('Entrá con tu cuenta.');
-  let r = await api('perfil', { sid: acc.sid });
+  let r = await api('perfil', { sid: acc.sid, partidas });
   if (!r.ok && r.relogin) {
     setAccount(null); // la sesión del registro venció antes de tiempo: se pide otra
     acc = await ensureSession();
-    if (acc) r = await api('perfil', { sid: acc.sid });
+    if (acc) r = await api('perfil', { sid: acc.sid, partidas });
   }
   if (!r.ok) throw new Error(r.error || 'No se pudo cargar tu perfil.');
+  const prev = getProfile();
   const p = { email: r.email, name: r.name || acc.name, apodo: r.apodo || '', avatar: r.avatar || null, registrado: !!r.registrado,
-    jerarquia: r.jerarquia || '', totales: r.totales || null };
+    jerarquia: r.jerarquia || '', totales: r.totales || null,
+    partidas: r.partidas || (prev && prev.email === r.email ? prev.partidas : null) || null };
   setProfile(p);
   return p;
 }
@@ -520,7 +523,7 @@ export function accountPanel(onChange = () => {}, { onEditAvatar = null } = {}) 
     const own = p && p.email === acc.email;
     box.replaceChildren(
       el('p.cuenta-who', {}, '✅ Jugás como ', el('strong', {}, displayName(acc)), own && p.jerarquia ? ` (${p.jerarquia})` : '', '. Tus batallas y puntajes se guardan.'),
-      el('p.help', {}, 'Puntos: 100 por cada baja tuya, 300 si gana tu equipo (100 si empatan) y −50 cada vez que te eliminan.'),
+      el('p.help', {}, 'Puntos: 100 por cada baja tuya, 300 si gana tu equipo (100 si empatan), 10 por minuto jugado (hasta 50) y −50 cada vez que te eliminan.'),
       el('p.cuenta-alt', {},
         onEditAvatar ? el('button.link-btn', { type: 'button', onclick: () => onEditAvatar() }, own && p.avatar ? '🎨 Cambiar mi soldado' : '🎨 Armá tu soldado') : null,
         onEditAvatar ? el('span', { 'aria-hidden': 'true' }, '·') : null,
@@ -573,11 +576,11 @@ export function matchEnd(id, data, beacon = false) {
 /* ---------- batallas ---------- */
 /** Pide el permiso para guardar una batalla (con cuenta; si la sesión venció, la renueva sola).
  *  Devuelve el permiso, o null si no hay cuenta o falló (la partida se juega igual). */
-export async function battleStart() {
+export async function battleStart({ modo = 'solitario' } = {}) {
   const acc = await ensureSession();
   if (!acc) return null;
   try {
-    const r = await api('batalla_inicio', { sid: acc.sid });
+    const r = await api('batalla_inicio', { sid: acc.sid, modo });
     if (r.ok) return r.token;
     if (r.relogin) setAccount(null); // venció la sesión del registro: la próxima vez se renueva
     console.warn('Batalla sin guardar:', r.error);
@@ -588,12 +591,31 @@ export async function battleStart() {
 }
 
 /** Anota la batalla. data: { rojo, azul, propias, eliminado, segundos, abandonada }.
- *  Devuelve { ok, puntos, resultado, total: { batallas, ganadas, puntos, mejor, record } } o { ok: false, error }. */
+ *  Devuelve { ok, puntos, porMinutos, resultado, total: { batallas, ganadas, puntos, mejor, record, jerarquia, ascenso, siguiente } }
+ *  o { ok: false, error }. ascenso: el nombre de la jerarquía nueva si subió. */
 export async function battleEnd(token, data) {
   if (!token) return { ok: false };
   try {
-    return await api('batalla_fin', { token, ...data });
+    const r = await api('batalla_fin', { token, ...data });
+    // los totales nuevos quedan en el perfil guardado (Mi perfil y el cartel los muestran al día)
+    const p = getProfile(), acc = getAccount();
+    if (r.ok && r.total && p && acc && p.email === acc.email) {
+      setProfile({ ...p, jerarquia: r.total.jerarquia || p.jerarquia,
+        totales: { ...(p.totales || {}), batallas: r.total.batallas, ganadas: r.total.ganadas, puntos: r.total.puntos, mejor: r.total.mejor } });
+    }
+    return r;
   } catch (e) {
     return { ok: false, error: e.message };
   }
+}
+
+/* ---------- ranking del juego ---------- */
+/** Ranking automático: vista 'mes' | 'historico'. Devuelve { ok, filas: [{ pos, alias, jerarquia, avatar, puntos,
+ *  ganadas, batallas, segundos }], puestos: { claveAlias: [pos, puntos] }, total, mes } o lanza un error. */
+export async function gameRanking(vista = 'mes') {
+  const r = await api('ranking', { vista });
+  // el registro todavía no tiene el ranking (Apps Script sin actualizar)
+  if (!r.ok && /desconocida/i.test(r.error || '')) throw new Error('El ranking del juego estará disponible muy pronto.');
+  if (!r.ok) throw new Error(r.error || 'No se pudo cargar el ranking.');
+  return r;
 }

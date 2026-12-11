@@ -8,6 +8,9 @@
      reservarlo o liberarlo (reglas en firebase/database.rules.json).
    La biblioteca de Firebase va copiada en /vendor/firebase (con su huella en el importmap) y se carga recién
    cuando hace falta: no pesa en la portada.
+   - Modo de prueba (solo en localhost): con ?emu=1 (queda en ese navegador; ?emu=0 lo saca) la página usa el
+     simulador de Firebase (firebase/firebase.json) y el registro de prueba de tools/banco-pruebas.mjs, sin tocar
+     la base real ni la planilla. En la página publicada no existe.
    ========================================================================== */
 export const FIREBASE = {
   apiKey: 'AIzaSyDT8oDtQ8NuWPX9PvuASXfLOnj2Mu8-SIc', // clave web pública: la protección son las reglas
@@ -19,21 +22,53 @@ export const FIREBASE = {
   appId: '1:868505648393:web:1570d9c6332919d12567d8',
 };
 
+const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+export const EMU = LOCAL && (() => {
+  try {
+    if (/[?&]emu=1\b/.test(location.search)) localStorage.setItem('vp_emu', '1');
+    if (/[?&]emu=0\b/.test(location.search)) localStorage.removeItem('vp_emu');
+    return localStorage.getItem('vp_emu') === '1';
+  } catch { return false; }
+})();
+/** En modo de prueba, la dirección del registro de prueba (si no, '' = la de siempre) */
+export const TEST_API = EMU ? 'http://127.0.0.1:8787/exec' : '';
+
+let appP = null;
+/** La app de Firebase (una sola) */
+function fbApp() {
+  if (!appP) appP = import('firebase/app').then(({ initializeApp }) => initializeApp(FIREBASE)).catch((e) => { appP = null; throw e; });
+  return appP;
+}
+
 let authP = null;
 /** { auth, A } con la sesión ya recuperada (A = funciones de firebase/auth) */
 export function fbAuth() {
   if (!authP) {
     authP = (async () => {
-      const [{ initializeApp }, A] = await Promise.all([import('firebase/app'), import('firebase/auth')]);
-      const app = initializeApp(FIREBASE);
+      const [app, A] = await Promise.all([fbApp(), import('firebase/auth')]);
       // sin ventanas emergentes ni redirecciones de Firebase: el botón de Google es el de siempre
       const auth = A.initializeAuth(app, { persistence: [A.indexedDBLocalPersistence, A.browserLocalPersistence] });
+      if (EMU) A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
       auth.languageCode = 'es-419';
       await auth.authStateReady();
       return { auth, A };
     })().catch((e) => { authP = null; throw e; });
   }
   return authP;
+}
+
+let dbP = null;
+/** { db, D } la base en vivo (D = funciones de firebase/database). Para las salas y las partidas en línea. */
+export function fbDb() {
+  if (!dbP) {
+    dbP = (async () => {
+      const [app, D] = await Promise.all([fbApp(), import('firebase/database')]);
+      const db = D.getDatabase(app);
+      if (EMU) D.connectDatabaseEmulator(db, '127.0.0.1', 9000);
+      return { db, D };
+    })().catch((e) => { dbP = null; throw e; });
+  }
+  return dbP;
 }
 
 /* ---------- alias ---------- */
@@ -52,17 +87,21 @@ export function aliasProblem(a) {
   return '';
 }
 
-const DB = FIREBASE.databaseURL;
+/** Dirección REST de la base (en modo de prueba, la del simulador) */
+function dbUrl(path, tok = '') {
+  const q = [EMU ? 'ns=vikingo-juego-en-linea-default-rtdb' : '', tok ? 'auth=' + encodeURIComponent(tok) : ''].filter(Boolean).join('&');
+  return (EMU ? 'http://127.0.0.1:9000' : FIREBASE.databaseURL) + path + '.json' + (q ? '?' + q : '');
+}
 /** UID del dueño del alias, o '' si está libre */
 export async function aliasOwner(key) {
-  const r = await fetch(`${DB}/alias/${encodeURIComponent(key)}.json`, { cache: 'no-store' });
+  const r = await fetch(dbUrl('/alias/' + encodeURIComponent(key)), { cache: 'no-store' });
   if (!r.ok) throw new Error('No se pudo comprobar el alias. Probá de nuevo.');
   return (await r.json()) || '';
 }
 /** Reserva el alias para este usuario. false si ya es de otro. */
 export async function claimAlias(key, user) {
   const tok = await user.getIdToken();
-  const r = await fetch(`${DB}/alias/${encodeURIComponent(key)}.json?auth=${encodeURIComponent(tok)}`, { method: 'PUT', body: JSON.stringify(user.uid) });
+  const r = await fetch(dbUrl('/alias/' + encodeURIComponent(key), tok), { method: 'PUT', body: JSON.stringify(user.uid) });
   if (r.ok) return true;
   if (r.status === 401 || r.status === 403) return false;
   throw new Error('No se pudo reservar el alias. Probá de nuevo.');
@@ -71,5 +110,5 @@ export async function claimAlias(key, user) {
 export async function releaseAlias(key, user) {
   if ((await aliasOwner(key).catch(() => '')) !== user.uid) return;
   const tok = await user.getIdToken();
-  await fetch(`${DB}/alias/${encodeURIComponent(key)}.json?auth=${encodeURIComponent(tok)}`, { method: 'DELETE' }).catch(() => {});
+  await fetch(dbUrl('/alias/' + encodeURIComponent(key), tok), { method: 'DELETE' }).catch(() => {});
 }

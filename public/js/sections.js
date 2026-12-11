@@ -97,6 +97,8 @@ export function renderSection(key, { keepScroll = false } = {}) {
   // cerrar (arriba a la derecha de la ventana): vuelve al campo, como «Volver al campo» del encabezado
   if (!editing) content.append(el('a.content-close', { href: '/', 'aria-label': 'Cerrar y volver al campo', title: 'Cerrar' }, icon('close', 22)));
   const blocks = sec.blocks;
+  // Ranking: pestañas «En la cancha» (los bloques que carga el dueño) y «En el juego» (automático)
+  const target = key === 'ranking' && !editing ? rankingTabs(content) : content;
   if (editing) content.append(inserter(blocks, 0, changed, rerender));
   blocks.forEach((b, i) => {
     const type = BLOCK_TYPES[b.type];
@@ -125,10 +127,10 @@ export function renderSection(key, { keepScroll = false } = {}) {
       ));
     }
     wrap.append(type.render(b, ctx));
-    content.append(wrap);
+    target.append(wrap);
     if (editing) content.append(inserter(blocks, i + 1, changed, rerender));
   });
-  if (!blocks.length && !editing) content.append(el('p.empty', {}, 'Muy pronto habrá contenido aquí.'));
+  if (!blocks.length && !editing) target.append(el('p.empty', {}, 'Muy pronto habrá contenido aquí.'));
 
   /* ----- pie ----- */
   const footer = el('footer.site-footer');
@@ -146,6 +148,51 @@ export function renderSection(key, { keepScroll = false } = {}) {
 
   body().replaceChildren(el('div.panel-inner', {}, hero, content, footer));
   panel.scrollTop = keepScroll ? scroll : 0;
+}
+
+/** Pestañas del Ranking. Devuelve el panel «En la cancha», donde van los bloques de la sección.
+ *  «En el juego» se carga recién al abrirla (o de entrada con /ranking/#juego). */
+function rankingTabs(content) {
+  const tabs = [['cancha', 'En la cancha'], ['juego', 'En el juego']];
+  const panes = {}, btns = {};
+  let loaded = false;
+  const bar = el('div.rk-tabs', { role: 'tablist', 'aria-label': 'Ranking' });
+  tabs.forEach(([k, label]) => {
+    btns[k] = el('button.rk-tab', { type: 'button', role: 'tab', id: 'rk-tab-' + k, 'aria-controls': 'rk-pane-' + k, onclick: () => open(k, true) }, label);
+    panes[k] = el('div.rk-pane', { role: 'tabpanel', id: 'rk-pane-' + k, 'aria-labelledby': 'rk-tab-' + k });
+    bar.append(btns[k]);
+  });
+  function open(k, user) {
+    tabs.forEach(([t]) => {
+      btns[t].setAttribute('aria-selected', String(t === k));
+      btns[t].tabIndex = t === k ? 0 : -1;
+      panes[t].hidden = t !== k;
+    });
+    if (user) history.replaceState(history.state, '', k === 'juego' ? '#juego' : location.pathname + location.search);
+    if (k === 'juego' && !loaded) {
+      loaded = true;
+      panes.juego.append(el('p.help', {}, 'Cargando el ranking…'));
+      import('./rankjuego.js').then((m) => panes.juego.replaceChildren(m.gameRankingPanel()))
+        .catch(() => { loaded = false; panes.juego.replaceChildren(el('p.voucher-err', {}, 'No se pudo cargar. Probá de nuevo.')); });
+      trackEvent('ranking_juego');
+    }
+  }
+  bar.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const k = btns.cancha.getAttribute('aria-selected') === 'true' ? 'juego' : 'cancha';
+    open(k, true);
+    btns[k].focus();
+  });
+  content.append(bar, panes.cancha, panes.juego);
+  open(location.hash === '#juego' ? 'juego' : 'cancha', false);
+  // ya en el Ranking, un enlace a «#juego» (o atrás/adelante) cambia de pestaña
+  const onHash = () => {
+    if (!bar.isConnected) { removeEventListener('hashchange', onHash); removeEventListener('popstate', onHash); return; }
+    open(location.hash === '#juego' ? 'juego' : 'cancha', false);
+  };
+  addEventListener('hashchange', onHash);
+  addEventListener('popstate', onHash);
+  return panes.cancha;
 }
 
 function moveBlock(arr, i, d) {
