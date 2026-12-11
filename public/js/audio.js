@@ -174,7 +174,7 @@ export function ballDrop(c, t, fill, dest, buf) {
 /* ---------- Música de fondo (tema de Vikingo) ----------
    Empieza cuando comienza la partida del voucher (main.js llama a startMusic). Si el navegador
    la bloquea, arranca con el primer toque, clic o tecla. */
-const MUSIC_URL = 'audio/Vikingo_tema.mp3';
+const MUSIC_URL = 'audio/Vikingo_techno.mp3';
 const MUSIC_VOL = 0.5;
 let music = null;
 let musicWanted = false; // la música debe estar sonando (no silenciada)

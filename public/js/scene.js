@@ -3146,7 +3146,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   }
   const tpHead = new THREE.Vector3(), tpDir = new THREE.Vector3(), tpRay = new THREE.Raycaster();
   /** Tu soldado (con los colores de Mi perfil) para la vista de atrás */
-  const me = { s: null, holder: null, loading: null, heading: Math.PI, outT: -1, turned: false, shotAt: -1e9 };
+  const me = { s: null, holder: null, loading: null, heading: Math.PI, outT: -1, turned: false, shotAt: -1e9,
+    spd: 0, run: false, back: false, aimDist: 30, aim: new THREE.Vector3() };
   const PACE_MAX = 1.15; // el paso puede ir hasta un 15 % más rápido que el natural (el resto, los pies se deslizan)
   const AIM_HOLD = 1.5; // segundos que sigue apuntando después de disparar mientras corre
   function loadMe() {
@@ -3211,7 +3212,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     if (!show) return;
     const s = me.s;
     const g = terrainHeight(WALK.x, WALK.z);
-    const speed = WALK.speed;
+    // velocidad suavizada: la medida cuadro a cuadro salta al rozar tachos y tarimas, y cambiaba de pose sin parar
+    me.spd += (WALK.speed - me.spd) * Math.min(1, dt * 6);
+    const speed = me.spd;
     const aimYaw = WALK.yaw + Math.PI; // el soldado mira hacia +Z; la cámara, hacia −Z
     const moveYaw = Math.atan2(WALK.vx, WALK.vz);
     let pace = speed, aiming = false;
@@ -3225,20 +3228,29 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     } else {
       if (me.outT >= 0) { me.outT = -1; s.start(); }
       // corre hacia donde va (como los de la computadora, con la marcadora baja); para atrás no se da vuelta
-      const back = speed > 0.4 && Math.abs(angDiff(moveYaw, aimYaw)) >= 1.9;
+      // con margen entre entrar y salir de cada estado, para que no titile cuando la velocidad o el ángulo rondan el límite
+      me.run = me.run ? speed > 0.5 : speed > 1.2;
+      const off = Math.abs(angDiff(moveYaw, aimYaw));
+      me.back = me.run && (me.back ? off > 1.6 : off >= 1.9);
+      const back = me.back;
       let want = aimYaw;
-      if (speed > 0.4 && !back) want = moveYaw;
+      if (me.run && !back) want = moveYaw;
       me.heading += angDiff(want, me.heading) * Math.min(1, dt * 10);
       s.crouch(VIEW.crouch);
       // apunta quieto, agachado, yendo para atrás o al disparar (corriendo, el paso de apuntar es corto y se veía acelerado)
-      aiming = speed < 0.6 || VIEW.crouch || back || performance.now() - me.shotAt < AIM_HOLD * 1000;
+      aiming = !me.run || VIEW.crouch || back || performance.now() - me.shotAt < AIM_HOLD * 1000;
       pace = Math.min(speed, s.paceOf(aiming ? 'shoot' : 'run') * PACE_MAX);
     }
     me.holder.position.set(WALK.x, g - 0.03 + JUMP.y, WALK.z);
     s.jump(JUMP.clip, team.playerOut ? 0 : JUMP.w);
     me.holder.rotation.y = me.heading;
     me.holder.updateMatrixWorld(true);
-    if (!team.playerOut) s.aimAt(aimPoint, aiming);
+    // apunta hacia el centro de la pantalla en cada cuadro (la mira se recalcula 15 veces por segundo: el torso iba a saltos)
+    if (!team.playerOut) {
+      me.aimDist += (Math.min(60, camera.position.distanceTo(aimPoint)) - me.aimDist) * Math.min(1, dt * 4);
+      camera.getWorldDirection(me.aim).multiplyScalar(Math.max(me.aimDist, VIEW.camDist + 2)).add(camera.position);
+      s.aimAt(me.aim, aiming);
+    }
     s.update(dt, pace, 0.25);
   }
 
@@ -3942,7 +3954,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     // en una sección (cámara casi quieta) el móvil dibuja a media velocidad: más fluidez al leer y hacer scroll
     const halfRate = QUALITY.stationHalfRate && mode === 'station' && !tween;
     if (halfRate && frameNo % 2) return;
-    if (QUALITY.shadowEvery > 1 && frameNo % QUALITY.shadowEvery === 0) renderer.shadowMap.needsUpdate = true;
+    // desde atrás en la compu la sombra de tu soldado se actualiza en cada cuadro (si no, queda una sombra «doble» que lo sigue)
+    const shadowEvery = tpOn() && !QUALITY.mobile ? 1 : QUALITY.shadowEvery;
+    if (QUALITY.shadowEvery > 1 && frameNo % shadowEvery === 0) renderer.shadowMap.needsUpdate = true;
     if (!halfRate) adaptResolution(dt);
     renderer.render(scene, camera);
   }

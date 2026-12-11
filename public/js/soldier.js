@@ -205,6 +205,14 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
     const C = CLIPS[k];
     let clip = gltf.animations.find((c) => c.name === C.name);
     if (!clip) continue;
+    // las animaciones exportadas empiezan en el cuadro 1 (0,033 s): se corren a 0 para que el ciclo empalme sin congelarse
+    // un instante y saltar en cada vuelta (se veía «cuadro por cuadro»); copia, porque el modelo cargado se comparte
+    const t0 = Math.min(...clip.tracks.map((t) => t.times[0]));
+    if (t0 > 0) {
+      clip = clip.clone();
+      for (const t of clip.tracks) t.shift(-t0);
+      clip.resetDuration();
+    }
     if (C.arm) clip = new THREE.AnimationClip(C.name + '_brazo', -1, clip.tracks.filter(isArm));
     else if (C.body) clip = new THREE.AnimationClip(C.name + '_cuerpo', -1, clip.tracks.filter((t) => !isArm(t)));
     const ac = mixer.clipAction(clip);
