@@ -27,6 +27,11 @@
    - «Mi perfil» (/perfil/): quien entra con Google ve sus totales, elige un apodo y arma su soldado 3D
      (colores de camuflaje, chaleco, máscara, guantes, borceguíes, arma y tolva). Se guardan en las
      columnas «Apodo» y «Personaje» de la hoja «Jugadores» (acciones perfil y perfil_guardar).
+   - Cuentas de jugador (Firebase, proyecto «vikingo-juego-en-linea»): el jugador entra con Google o con su
+     correo; «login_fb» comprueba con Google que la cuenta sea real (correo confirmado) y da la misma sesión de
+     6 horas que el ingreso anterior. Cada uno tiene un alias único: Firebase guarda quién es el dueño de cada
+     alias y acá se comprueba antes de anotarlo. En «Jugadores» quedan además la jerarquía (según los puntos),
+     cómo se registró, la fecha de registro, el tiempo jugado, si acepta promociones y su número de cuenta (UID).
    - Registro de partidas (con o sin cuenta): al empezar, la web avisa «partida_inicio» y queda una fila
      «En juego» en la hoja «Partidas en solitario» (contra la computadora) o «Partidas con amigos» (en línea);
      al terminar, «partida_fin» completa cómo terminó, la duración, las bajas y el resultado. Las que
@@ -70,6 +75,11 @@ const CONFIG = {
   HOJA_AMIGOS: 'Partidas con amigos',      // en línea («Jugar con amigos»)
   HOJA_RESUMEN: 'Resumen de partidas',     // totales por día y por mes (fórmulas)
   MAX_PARTIDAS_POR_DIA: 3000,              // tope de filas nuevas por día (frena abusos)
+  // Cuentas de jugador (Firebase): la clave web es pública (la protección son las reglas de Firebase)
+  FIREBASE_API_KEY: 'AIzaSyDT8oDtQ8NuWPX9PvuASXfLOnj2Mu8-SIc',
+  FIREBASE_DB: 'https://vikingo-juego-en-linea-default-rtdb.firebaseio.com',
+  // jerarquías según los puntos totales (de menor a mayor)
+  JERARQUIAS: [[0, 'Recluta'], [2000, 'Escudero'], [6000, 'Guerrero'], [15000, 'Berserker'], [30000, 'Huscarle'], [60000, 'Jarl'], [120000, 'Rey Vikingo']],
 };
 
 const COLUMNAS = ['Fecha', 'Código', 'E-mail', 'Premio', 'Vence', 'Aciertos', 'Segundos de juego', 'Dispositivo', 'Estado', 'Inicio de la partida', 'ID del dispositivo'];
@@ -88,6 +98,7 @@ function doPost(e) {
   }
   if (data.action === 'hello') return out({ ok: true, clientId: CONFIG.GOOGLE_CLIENT_ID || '', tries: CONFIG.INTENTOS_POR_DIA });
   if (data.action === 'login') return out(login(data));
+  if (data.action === 'login_fb') return out(loginFb(data));
   if (data.action === 'start') return out(start(data));
   if (data.action === 'claim') return out(claim(data));
   if (data.action === 'arrepentimiento') return out(arrepentimiento(data));
@@ -138,6 +149,95 @@ function login(d) {
   CacheService.getScriptCache().put('n_' + sid, user.name || '', 21600); // el nombre, para la hoja «Jugadores»
   const st = playerStatus(user.email);
   return { ok: true, sid: sid, email: user.email, name: user.name, left: st.left, nextPlay: st.nextPlay };
+}
+
+/* ---------- cuentas de jugador (Firebase) ---------- */
+/** Comprueba con Google que el ingreso de Firebase sea auténtico (y de este proyecto). null si no lo es. */
+function verifyFirebase(idToken) {
+  if (!idToken) return null;
+  const res = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + CONFIG.FIREBASE_API_KEY, {
+    method: 'post', contentType: 'application/json', payload: JSON.stringify({ idToken: String(idToken) }), muteHttpExceptions: true,
+  });
+  if (res.getResponseCode() !== 200) return null;
+  const u = (JSON.parse(res.getContentText()).users || [])[0];
+  if (!u || !u.email || !u.localId) return null;
+  const google = (u.providerUserInfo || []).some((p) => p.providerId === 'google.com');
+  return {
+    uid: String(u.localId),
+    email: String(u.email).toLowerCase(),
+    name: String(u.displayName || '').slice(0, 60),
+    verified: u.emailVerified === true || google,
+    forma: google ? 'Google' : 'Correo',
+  };
+}
+
+/** Entrar con la cuenta de Firebase: da la sesión de 6 horas y anota (o actualiza) al jugador en «Jugadores» */
+function loginFb(d) {
+  const user = verifyFirebase(d.idToken);
+  if (!user) return { ok: false, error: 'No se pudo verificar tu cuenta. Probá de nuevo.' };
+  if (!user.verified) return { ok: false, error: 'Primero confirmá tu correo: tocá el enlace que te mandamos.', verify: true };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let alias = '';
+  try {
+    const sh = getPlayersSheet();
+    const p = playerRow(sh, user.email);
+    if (p.i >= 0) {
+      const r = p.row;
+      alias = String(r[13] || '');
+      // número de cuenta y forma de registro (la primera con la que entró); el nombre, si faltaba
+      sh.getRange(p.i + 2, 21).setValue(user.uid);
+      if (!r[16]) sh.getRange(p.i + 2, 17).setValue(user.forma);
+      if (!r[1] && user.name) sh.getRange(p.i + 2, 2).setValue(cell(user.name));
+    } else {
+      const row = newPlayerRow(user.email, user.name);
+      row[16] = user.forma;
+      row[20] = user.uid;
+      sh.appendRow(row);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  const cache = CacheService.getScriptCache();
+  const sid = Utilities.getUuid();
+  cache.put('s_' + sid, user.email, 21600); // la sesión vale 6 horas
+  cache.put('n_' + sid, user.name || '', 21600);
+  cache.put('u_' + sid, user.uid, 21600);
+  cache.put('a_' + sid, alias, 21600);
+  return { ok: true, sid: sid, email: user.email, name: user.name, uid: user.uid, alias: alias };
+}
+
+/** Alias → clave única: minúsculas y sin acentos («Rágnar» y «ragnar» son el mismo) */
+function aliasKey(a) {
+  return String(a || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+const MALAS_PALABRAS = ['puto', 'puta', 'mierda', 'pija', 'concha', 'verga', 'choto', 'forro', 'pelotud', 'boludo', 'trolo', 'maricon', 'mogolic', 'retrasad', 'nazi', 'hitler', 'porno', 'sexo', 'violad', 'hdp', 'ctm', 'fuck', 'shit', 'bitch', 'pussy', 'nigg', 'admin', 'vikingopaintball'];
+/** ¿Alias válido? De 3 a 16 letras, números, guion o guion bajo, sin palabras ofensivas */
+function aliasOk(a) {
+  const k = aliasKey(a);
+  return /^[a-z0-9_-]{3,16}$/.test(k) && !MALAS_PALABRAS.some((w) => k.replace(/[_-]/g, '').indexOf(w) >= 0);
+}
+/** Dueño del alias en Firebase (su UID) o '' si está libre */
+function aliasOwner(key) {
+  const res = UrlFetchApp.fetch(CONFIG.FIREBASE_DB + '/alias/' + encodeURIComponent(key) + '.json', { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('No se pudo comprobar el alias. Probá de nuevo.');
+  return String(JSON.parse(res.getContentText()) || '');
+}
+/** Jerarquía según los puntos totales */
+function rankFor(points) {
+  let name = CONFIG.JERARQUIAS[0][1];
+  CONFIG.JERARQUIAS.forEach((j) => { if (Number(points) >= j[0]) name = j[1]; });
+  return name;
+}
+/** Fila nueva de «Jugadores» (todo en cero) */
+function newPlayerRow(email, name) {
+  const row = COLUMNAS_JUGADORES.map(() => '');
+  row[0] = email;
+  row[1] = cell(name || '');
+  for (let k = 2; k <= 10; k++) row[k] = 0;
+  row[15] = rankFor(0);
+  row[18] = 0;
+  return row;
 }
 
 /* ---------- permiso de partida ---------- */
@@ -561,8 +661,10 @@ function notifyOwner(email, code, d, test) {
 
 /* ---------- juego en equipo: batallas y puntajes ---------- */
 const COLUMNAS_BATALLAS = ['Fecha', 'E-mail', 'Nombre', 'Resultado', 'Bajas propias', 'Bajas de su equipo', 'Bajas del equipo azul', 'Veces eliminado', 'Duración (s)', 'Puntos'];
-const COLUMNAS_JUGADORES = ['E-mail', 'Nombre', 'Batallas', 'Ganadas', 'Perdidas', 'Empates', 'Abandonadas', 'Bajas propias', 'Veces eliminado', 'Puntos', 'Mejor puntaje', 'Primera batalla', 'Última batalla', 'Apodo', 'Personaje'];
-// columnas (desde 0): 0 e-mail · 1 nombre · 2 batallas … 10 mejor puntaje · 11 primera · 12 última · 13 apodo · 14 personaje (JSON)
+const COLUMNAS_JUGADORES = ['E-mail', 'Nombre', 'Batallas', 'Ganadas', 'Perdidas', 'Empates', 'Abandonadas', 'Bajas propias', 'Veces eliminado', 'Puntos', 'Mejor puntaje', 'Primera batalla', 'Última batalla', 'Alias', 'Personaje',
+  'Jerarquía', 'Forma de registro', 'Fecha de registro', 'Tiempo jugado', 'Promociones', 'UID', 'Inventario'];
+// columnas (desde 0): 0 e-mail · 1 nombre · 2 batallas … 10 mejor puntaje · 11 primera · 12 última · 13 alias · 14 personaje (JSON)
+// · 15 jerarquía · 16 forma de registro · 17 fecha de registro · 18 tiempo jugado (en días: formato horas) · 19 promociones · 20 UID · 21 inventario
 
 /** Permiso de batalla: solo con sesión de Google (sin sesión se juega igual, pero no se guarda) */
 function batallaInicio(d) {
@@ -606,7 +708,7 @@ function batallaFin(d) {
   lock.waitLock(15000);
   try {
     getBattlesSheet().appendRow([now, cell(b.email), cell(b.name), result, own, red, blue, deaths, secs, points]);
-    const total = addToPlayer(b.email, b.name, result, own, deaths, points, now);
+    const total = addToPlayer(b.email, b.name, result, own, deaths, points, now, secs);
     return { ok: true, puntos: points, resultado: result, total: total };
   } finally {
     lock.releaseLock();
@@ -614,13 +716,14 @@ function batallaFin(d) {
 }
 
 /** Suma la batalla a la fila de la cuenta en «Jugadores» (la crea la primera vez) */
-function addToPlayer(email, name, result, own, deaths, points, now) {
+function addToPlayer(email, name, result, own, deaths, points, now, secs) {
   const sh = getPlayersSheet();
   const n = COLUMNAS_JUGADORES.length;
   const last = sh.getLastRow();
   const emails = last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map((r) => String(r[0]).toLowerCase()) : [];
   const i = emails.indexOf(email);
-  const row = i >= 0 ? sh.getRange(i + 2, 1, 1, n).getValues()[0] : [email, '', 0, 0, 0, 0, 0, 0, 0, 0, 0, now, now, '', ''];
+  const row = i >= 0 ? sh.getRange(i + 2, 1, 1, n).getValues()[0] : newPlayerRow(email, name);
+  if (i >= 0) row[18] = playedDays(sh, i + 2);
   const num = (k) => Number(row[k]) || 0;
   const prevBest = num(10), prevBattles = num(2);
   row[1] = cell(name || row[1]);
@@ -635,6 +738,8 @@ function addToPlayer(email, name, result, own, deaths, points, now) {
   row[10] = Math.max(prevBest, points);
   if (!(row[11] instanceof Date)) row[11] = now; // la fila pudo nacer en «Mi perfil», antes de la primera batalla
   row[12] = now;
+  row[15] = rankFor(row[9]);
+  row[18] = (Number(row[18]) || 0) + (Number(secs) || 0) / 86400;
   if (i >= 0) sh.getRange(i + 2, 1, 1, n).setValues([row]);
   else sh.appendRow(row);
   return { batallas: row[2], ganadas: row[3], puntos: row[9], mejor: row[10], record: prevBattles > 0 && points > prevBest };
@@ -644,11 +749,19 @@ function getBattlesSheet() {
   return headedSheet(CONFIG.HOJA_BATALLAS, COLUMNAS_BATALLAS, { A: 'dd/MM/yyyy HH:mm' });
 }
 function getPlayersSheet() {
-  const sh = headedSheet(CONFIG.HOJA_JUGADORES, COLUMNAS_JUGADORES, { L: 'dd/MM/yyyy HH:mm', M: 'dd/MM/yyyy HH:mm' });
-  // la hoja se creó antes de que existieran «Apodo» y «Personaje»: se agregan los encabezados que falten
+  const formats = { L: 'dd/MM/yyyy HH:mm', M: 'dd/MM/yyyy HH:mm', R: 'dd/MM/yyyy HH:mm', S: '[h]:mm:ss' };
+  const sh = headedSheet(CONFIG.HOJA_JUGADORES, COLUMNAS_JUGADORES, formats);
+  // la hoja se creó antes de que existieran las últimas columnas: se agregan los encabezados que falten
+  // (una sola vez; a las filas viejas se les calcula la jerarquía)
   const n = COLUMNAS_JUGADORES.length;
   if (sh.getLastColumn() < n || sh.getRange(1, n).getValue() !== COLUMNAS_JUGADORES[n - 1]) {
     sh.getRange(1, 1, 1, n).setValues([COLUMNAS_JUGADORES]).setFontWeight('bold').setBackground('#e8b13a');
+    Object.keys(formats).forEach((col) => sh.getRange(col + ':' + col).setNumberFormat(formats[col]));
+    const last = sh.getLastRow();
+    if (last > 1) {
+      const pts = sh.getRange(2, 10, last - 1, 1).getValues();
+      sh.getRange(2, 16, last - 1, 1).setValues(pts.map((r) => [rankFor(r[0])]));
+    }
   }
   return sh;
 }
@@ -675,7 +788,7 @@ function partidaInicio(d) {
   const row = amigos
     ? [now, id, text(d.sala, 30) || 'Sin nombre', text(d.admin, 20), d.privada ? 'Privada' : 'Pública', modo,
        int(d.rojo), int(d.azul), int(d.iaRojo), int(d.iaAzul), int(d.celulares), int(d.compus), 'En juego', '', '', '', '']
-    : [now, id, text(d.sid ? cache.get('n_' + d.sid) : '', 40) || 'Sin cuenta', modo, d.celular ? 'Celular' : 'Compu',
+    : [now, id, text(d.sid ? cache.get('a_' + d.sid) || cache.get('n_' + d.sid) : '', 40) || 'Sin cuenta', modo, d.celular ? 'Celular' : 'Compu',
        'En juego', '', '', '', '', '', ''];
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
@@ -824,14 +937,23 @@ function playerRow(sh, email) {
   const last = sh.getLastRow();
   const emails = last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map((r) => String(r[0]).toLowerCase()) : [];
   const i = emails.indexOf(email);
-  return { i: i, row: i >= 0 ? sh.getRange(i + 2, 1, 1, n).getValues()[0] : null };
+  const row = i >= 0 ? sh.getRange(i + 2, 1, 1, n).getValues()[0] : null;
+  if (row) row[18] = playedDays(sh, i + 2);
+  return { i: i, row: row };
 }
 
-/** Lo que muestra «Mi perfil»: nombre, apodo, soldado y totales */
+/** «Tiempo jugado» en días. La celda tiene formato de duración y getValues la devuelve como fecha
+ *  (el 0 llega como «30/12/1899»): se lee lo que muestra la celda, «h:mm:ss». */
+function playedDays(sh, r) {
+  const m = String(sh.getRange(r, 19).getDisplayValue()).match(/^(\d+):(\d{2}):(\d{2})$/);
+  return m ? (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) / 86400 : 0;
+}
+
+/** Lo que muestra «Mi perfil»: nombre, alias, soldado, jerarquía y totales */
 function perfil(d) {
   const cache = CacheService.getScriptCache();
   const email = cache.get('s_' + d.sid) || '';
-  if (!email) return { ok: false, error: 'Tu sesión venció. Volvé a entrar con Google.', relogin: true };
+  if (!email) return { ok: false, error: 'Tu sesión venció. Volvé a entrar.', relogin: true };
   const r = playerRow(getPlayersSheet(), email).row;
   const num = (k) => (r ? Number(r[k]) || 0 : 0);
   let avatar = null;
@@ -842,39 +964,62 @@ function perfil(d) {
     name: cache.get('n_' + d.sid) || (r ? String(r[1]) : ''),
     apodo: r ? String(r[13] || '') : '',
     avatar: avatar,
-    totales: { batallas: num(2), ganadas: num(3), perdidas: num(4), empates: num(5), bajas: num(7), eliminado: num(8), puntos: num(9), mejor: num(10) },
+    registrado: !!(r && r[17]), // completó el registro (eligió su alias y aceptó la política de privacidad)
+    jerarquia: rankFor(num(9)),
+    totales: { batallas: num(2), ganadas: num(3), perdidas: num(4), empates: num(5), bajas: num(7), eliminado: num(8), puntos: num(9), mejor: num(10),
+      segundos: Math.round(num(18) * 86400) },
   };
 }
 
-/** Guarda el apodo y el soldado (solo letras, números y guiones: nada de fórmulas ni textos largos) */
+/** Guarda el alias, el soldado y (al completar el registro) si acepta promociones.
+ *  El alias tiene que estar reservado a su nombre en Firebase. Nada de fórmulas ni textos largos. */
 function perfilGuardar(d) {
   const cache = CacheService.getScriptCache();
   const email = cache.get('s_' + d.sid) || '';
-  if (!email) return { ok: false, error: 'Tu sesión venció. Volvé a entrar con Google.', relogin: true };
+  if (!email) return { ok: false, error: 'Tu sesión venció. Volvé a entrar.', relogin: true };
   const dayKey = 'pg_' + email + '_' + fmt(new Date(), 'yyyyMMdd');
   const count = Number(cache.get(dayKey) || 0);
   if (count >= 100) return { ok: false, error: 'Guardaste muchas veces hoy. Probá mañana.' };
   cache.put(dayKey, String(count + 1), 21600);
-  const apodo = String(d.apodo || '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 20);
+  const apodo = String(d.apodo || '').trim().slice(0, 16);
+  const hasAvatar = d.avatar && typeof d.avatar === 'object';
   const avatar = {};
-  const src = d.avatar && typeof d.avatar === 'object' ? d.avatar : {};
-  Object.keys(src).slice(0, 16).forEach((k) => {
-    if (/^[a-z]{1,12}$/.test(k) && /^[a-z0-9-]{1,16}$/.test(String(src[k]))) avatar[k] = String(src[k]);
-  });
+  if (hasAvatar) {
+    Object.keys(d.avatar).slice(0, 16).forEach((k) => {
+      if (/^[a-z]{1,12}$/.test(k) && /^[a-z0-9-]{1,16}$/.test(String(d.avatar[k]))) avatar[k] = String(d.avatar[k]);
+    });
+  }
   const name = cache.get('n_' + d.sid) || '';
+  const uid = cache.get('u_' + d.sid) || '';
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
     const sh = getPlayersSheet();
     const p = playerRow(sh, email);
-    const json = JSON.stringify(avatar);
-    if (p.i >= 0) {
-      sh.getRange(p.i + 2, 14, 1, 2).setValues([[cell(apodo), json]]);
-      if (name && !p.row[1]) sh.getRange(p.i + 2, 2).setValue(cell(name));
-    } else {
-      sh.appendRow([email, cell(name), 0, 0, 0, 0, 0, 0, 0, 0, 0, '', '', cell(apodo), json]);
+    const prev = p.row ? String(p.row[13] || '') : '';
+    // alias nuevo (o distinto): válido y reservado a su nombre en Firebase
+    if (aliasKey(apodo) !== aliasKey(prev) || d.registro) {
+      if (!aliasOk(apodo)) return { ok: false, error: 'Elegí un alias de 3 a 16 letras o números (sin espacios ni palabras ofensivas).' };
+      if (!uid) return { ok: false, error: 'Tu sesión venció. Volvé a entrar.', relogin: true };
+      if (aliasOwner(aliasKey(apodo)) !== uid) return { ok: false, error: 'Ese alias ya lo tiene otro jugador.' };
     }
-    return { ok: true, apodo: apodo, avatar: avatar };
+    const row = p.row || newPlayerRow(email, name);
+    row[13] = cell(apodo);
+    if (hasAvatar) row[14] = JSON.stringify(avatar);
+    if (name && !row[1]) row[1] = cell(name);
+    if (uid) row[20] = uid;
+    if (d.registro) {
+      if (!(row[17] instanceof Date)) row[17] = new Date();
+      row[19] = d.promos === true ? 'Sí' : 'No';
+    }
+    const n = COLUMNAS_JUGADORES.length;
+    while (row.length < n) row.push('');
+    if (p.i >= 0) sh.getRange(p.i + 2, 1, 1, n).setValues([row.slice(0, n)]);
+    else sh.appendRow(row.slice(0, n));
+    cache.put('a_' + d.sid, apodo, 21600);
+    let saved = null;
+    try { saved = row[14] ? JSON.parse(String(row[14])) : null; } catch (e) { saved = null; }
+    return { ok: true, apodo: apodo, avatar: saved, registrado: row[17] instanceof Date };
   } finally {
     lock.releaseLock();
   }

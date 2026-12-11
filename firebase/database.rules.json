@@ -1,0 +1,13 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "alias": {
+      ".read": true,
+      "$clave": {
+        ".write": "auth != null && auth.token.email_verified == true && (!data.exists() || data.val() == auth.uid) && (!newData.exists() || newData.val() == auth.uid)",
+        ".validate": "$clave.matches(/^[a-z0-9_-]{3,16}$/) && newData.isString()"
+      }
+    }
+  }
+}

@@ -501,6 +501,7 @@ body.in-section #team-status { display: none; }
 .perfil-stat { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 8px; text-align: center; }
 .perfil-stat strong { display: block; font-family: var(--font-ui); font-size: 30px; line-height: 1.1; color: var(--accent); }
 .perfil-stat span { font-size: 14px; color: var(--muted); }
+.perfil-stat.text strong { font-size: 22px; line-height: 1.36; white-space: nowrap; }
 .perfil-none { grid-column: 1 / -1; margin: 2px 0 0; }
 .perfil-login { padding: 16px; border: 1px solid var(--line-strong); border-radius: 14px; background: rgba(0, 0, 0, .22); }
 .perfil-login .voucher-err:empty { display: none; }
@@ -538,6 +539,35 @@ body.in-section #team-status { display: none; }
 .av-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 18px; }
 .av-actions .btn:disabled { opacity: .5; cursor: default; }
 .av-status { min-height: 1.4em; margin: 8px 0 0; color: var(--muted); }
+/* cuenta de jugador: entrar o crear la cuenta (Google o correo), confirmar el correo y elegir el alias */
+.cuenta-or { display: flex; align-items: center; gap: 10px; margin: 10px 0 8px; color: var(--muted); font-size: 14px; }
+.cuenta-or::before, .cuenta-or::after { content: ''; flex: 1; height: 1px; background: var(--line-strong); }
+.cuenta-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.cuenta-tab { flex: 1; padding: 8px 10px; border-radius: 999px; border: 1px solid var(--line-strong); background: transparent; color: var(--muted); font: inherit; font-size: 15px; cursor: pointer; }
+.cuenta-tab[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1a120b; font-weight: 600; }
+.cuenta-mail { display: grid; gap: 10px; max-width: 360px; margin: 0 auto; }
+.cuenta-field input { width: 100%; }
+.cuenta-pass { position: relative; }
+.cuenta-show { position: absolute; right: 10px; bottom: 10px; font-size: 13px; }
+.cuenta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 4px; }
+.cuenta-ok { margin: 4px 0 0; font-size: 14px; color: var(--accent); }
+.cuenta-ok:empty { display: none; }
+.cuenta-verify p { margin: 0 0 .5em; }
+.cuenta-reg { display: grid; gap: 8px; }
+.cuenta-reg > p { margin: 0; }
+.cuenta-note { padding: 8px 10px; border-radius: 10px; background: rgba(232, 177, 58, .12); border: 1px solid rgba(232, 177, 58, .35); font-size: 15px; }
+.cuenta-check { display: flex; gap: 8px; align-items: flex-start; font-size: 15px; cursor: pointer; }
+.cuenta-check input { margin-top: 4px; width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.cuenta-check a { color: var(--accent); }
+.alias-input { width: 100%; max-width: 320px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font: inherit; font-size: 17px; }
+.alias-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.alias-status { min-height: 1.3em; margin: 4px 0 0; font-size: 14.5px; color: var(--muted); }
+.alias-status.si { color: #6fcf7a; }
+.alias-status.no { color: var(--danger); }
+.perfil-rank { margin: 10px 0 0; font-size: 18px; }
+.perfil-rank .help { font-size: 14px; }
+.perfil-badge { font-size: 22px; }
+.voucher-intro .cuenta-box .cuenta-field span { font-size: 13px; }
 .av-dialog > p { margin-top: 0; }
 .voucher-account { font-size: 15px !important; color: var(--muted, #bba98a); word-break: break-word; }
 .linklike { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }

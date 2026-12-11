@@ -1,10 +1,11 @@
 /* ==========================================================================
-   «Mi perfil» (/perfil/): el jugador entra con Google, ve sus batallas y puntajes del juego en equipo,
-   elige su apodo y arma su soldado 3D (avatar.js). El mismo editor se abre en una ventana desde el juego
-   (al entrar con Google por primera vez, o con «Armá tu soldado»). Los datos van al registro (cuenta.js).
+   «Mi perfil» (/perfil/): el jugador entra o crea su cuenta (Google o correo, ver cuenta.js), elige su alias
+   único, ve su jerarquía, sus batallas y puntajes del juego en equipo y arma su soldado 3D (avatar.js). El
+   mismo editor se abre en una ventana desde el juego (al registrarse, o con «Armá tu soldado»). Los datos
+   van al registro (cuenta.js).
    ========================================================================== */
 import { el, modal } from './ui.js';
-import { getAccount, getProfile, loadProfile, saveProfile, googleButton, logout, displayName } from './cuenta.js';
+import { getAccount, getProfile, loadProfile, saveProfile, logout, displayName, accountFlow, aliasField, rankOf } from './cuenta.js';
 import { trackEvent } from './analytics.js';
 import { TEAM_SIZE } from './device.js';
 
@@ -22,7 +23,9 @@ export function avatarEditor({ onSaved = null } = {}) {
     let savedApodo = own ? p.apodo || '' : '';
     let cur = { ...saved };
     const viewer = A.avatarViewer(cur);
-    const apodo = el('input#av-apodo', { type: 'text', maxlength: 20, value: savedApodo, placeholder: acc?.name || 'Tu apodo', autocomplete: 'nickname', spellcheck: 'false' });
+    let aliasOk = !!savedApodo;
+    const af = aliasField({ value: savedApodo, uid: acc?.uid, label: 'Tu alias', onChange: (ok) => { aliasOk = ok; sync(); } });
+    const apodo = af.input;
     const status = el('p.av-status', { role: 'status' });
     const saveBtn = el('button.btn', { type: 'button' }, 'Guardar');
     const parts = A.PARTS.map((part) => {
@@ -41,13 +44,14 @@ export function avatarEditor({ onSaved = null } = {}) {
         now.textContent = part.choices.find((c) => c.id === id)?.label || '';
         btns.forEach((b, i) => b.setAttribute('aria-pressed', String(part.choices[i].id === id)));
       }
-      saveBtn.disabled = !isDirty();
+      saveBtn.disabled = !isDirty() || (apodo.value.trim() !== savedApodo && !aliasOk);
     }
     apodo.addEventListener('input', () => { status.textContent = ''; sync(); });
     saveBtn.onclick = async () => {
       saveBtn.disabled = true;
       status.textContent = 'Guardando…';
       try {
+        if (apodo.value.trim() !== savedApodo && !(await af.ok())) throw new Error('Elegí otro alias.');
         const np = await saveProfile({ apodo: apodo.value.trim(), avatar: cur });
         saved = A.sanitizeAvatar(np.avatar);
         savedApodo = np.apodo || '';
@@ -72,9 +76,8 @@ export function avatarEditor({ onSaved = null } = {}) {
     root.replaceChildren(el('div.av-grid', {},
       el('div.av-stage', {}, viewer.el),
       el('div.av-opts', {},
-        el('label.av-name', { for: 'av-apodo' }, 'Tu apodo'),
-        apodo,
-        el('p.help', {}, 'Es el nombre con el que te mostramos en el juego (si lo dejás vacío, usamos tu nombre de Google).'),
+        af.el,
+        el('p.help', {}, 'Es el nombre con el que aparecés en el juego y en el ranking. Es único: de 3 a 16 letras o números, sin espacios.'),
         ...parts.map((x) => x.node),
         el('div.av-actions', {}, saveBtn, random, reset),
         status)));
@@ -128,34 +131,37 @@ export function renderPerfil(b, ctx = {}) {
   watchPanelTop();
   const wrap = el('div.perfil');
   if (ctx.editing) {
-    wrap.append(el('p.help', {}, 'Acá cada jugador, después de entrar con Google, ve sus batallas y puntajes, elige su apodo y arma su soldado 3D. No hay nada para editar.'));
+    wrap.append(el('p.help', {}, 'Acá cada jugador entra o crea su cuenta (con Google o con su correo), elige su alias, ve su jerarquía, sus batallas y puntajes y arma su soldado 3D. No hay nada para editar.'));
     return wrap;
   }
   const render = () => {
-    const acc = getAccount();
-    if (!acc) {
-      wrap.replaceChildren(el('div.perfil-login', {},
-        el('p', {}, el('strong', {}, 'Entrá con tu cuenta de Google'), ' para ver tus batallas y puntajes del juego en equipo, elegir tu apodo y armar tu soldado: camuflaje, chaleco, máscara, visor, guantes, borceguíes, arma y tolva.'),
-        googleButton(() => { trackEvent('perfil_login'); render(); }),
-        el('p.form-note', {}, 'Solo usamos tu nombre y tu e-mail para guardar tus resultados, tu apodo y tu soldado. Ver la ',
-          el('a', { href: '/privacidad/' }, 'política de privacidad'), '.')));
-      return;
-    }
+    const box = el('div.perfil-login');
+    wrap.replaceChildren(box);
+    accountFlow(box, (acc) => { trackEvent('perfil_login'); loggedIn(acc); }, {
+      intro: el('p', {}, el('strong', {}, 'Creá tu cuenta gratis o entrá'), ' para sumar puntos, subir de jerarquía, aparecer en el ranking y armar tu soldado: camuflaje, chaleco, máscara, visor, guantes, borceguíes, arma y tolva.'),
+    });
+  };
+  function loggedIn(acc) {
     const cached = getProfile();
     const own = !!(cached && cached.email === acc.email);
     const hello = el('strong');
     const drawHello = () => { hello.textContent = displayName(acc); };
     drawHello();
+    const rank = el('p.perfil-rank');
     const stats = el('div.perfil-stats', { 'aria-live': 'polite' });
     const drawStats = (t) => {
-      if (!t) { stats.replaceChildren(el('p.help', {}, 'Cargando tus batallas…')); return; }
-      const tile = (n, label) => el('div.perfil-stat', {}, el('strong', {}, fmtInt(n)), el('span', {}, label));
+      if (!t) { rank.replaceChildren(); stats.replaceChildren(el('p.help', {}, 'Cargando tus batallas…')); return; }
+      const r = rankOf(t.puntos);
+      rank.replaceChildren(el('span.perfil-badge', { 'aria-hidden': 'true' }, r.icon), ' Jerarquía: ', el('strong', {}, r.name),
+        r.next ? el('span.help', {}, ` · te faltan ${fmtInt(r.next.from - (t.puntos || 0))} puntos para ${r.next.name} ${r.next.icon}`) : el('span.help', {}, ' · ¡la más alta!'));
+      const tile = (n, label) => el('div.perfil-stat' + (typeof n === 'string' ? '.text' : ''), {}, el('strong', {}, typeof n === 'string' ? n : fmtInt(n)), el('span', {}, label));
       stats.replaceChildren(...[
         tile(t.batallas, t.batallas === 1 ? 'batalla' : 'batallas'),
         tile(t.ganadas, t.ganadas === 1 ? 'ganada' : 'ganadas'),
         tile(t.bajas, 'bajas tuyas'),
         tile(t.puntos, 'puntos'),
         tile(t.mejor, 'mejor puntaje'),
+        t.segundos > 0 && t.segundos < 1e8 ? tile(fmtTime(t.segundos), 'tiempo jugado') : null,
         t.batallas ? null : el('p.help.perfil-none', {}, `Todavía no tenés batallas guardadas. Jugá «Jugar en equipo ${TEAM_SIZE} vs ${TEAM_SIZE}» desde la portada con tu cuenta y acá se van sumando.`),
       ].filter(Boolean));
     };
@@ -166,9 +172,10 @@ export function renderPerfil(b, ctx = {}) {
       el('div.perfil-head', {},
         el('p', {}, '¡Hola, ', hello, '!'),
         el('p.help', {}, acc.email, ' · ', el('button.link-btn', { type: 'button', onclick: () => { logout(); render(); } }, 'Usar otra cuenta'))),
+      rank,
       el('h2', {}, 'Tus batallas'),
       stats,
-      el('h2', {}, 'Tu soldado'),
+      el('h2', {}, 'Tu soldado y tu alias'),
       el('p.help', {}, 'Arrastralo con el mouse o el dedo para verlo de todos lados. El arma, la tolva y los guantes que elijas los ves también al jugar.'),
       host);
     drawStats(own ? cached.totales : null);
@@ -179,11 +186,17 @@ export function renderPerfil(b, ctx = {}) {
       const changed = !own || np.apodo !== cached.apodo || JSON.stringify(np.avatar) !== JSON.stringify(cached.avatar);
       if (!editor || (changed && !editor.isDirty())) mount();
     }).catch((e) => {
-      if (!getAccount()) { render(); return; } // venció la sesión: vuelve a pedir que entre
+      if (!getAccount()) { render(); return; } // venció la sesión y no se pudo renovar: vuelve a pedir que entre
       stats.replaceChildren(el('p.voucher-err', {}, e.message));
       if (!editor) mount();
     });
-  };
+  }
   render();
   return wrap;
+}
+
+/** Tiempo jugado: «1 h 05 min» o «12 min» */
+function fmtTime(secs) {
+  const m = Math.round(secs / 60);
+  return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
 }
