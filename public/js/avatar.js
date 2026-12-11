@@ -221,10 +221,130 @@ function prepare(root) {
 
 const linear = (hex, k = 1) => new THREE.Color(hex).multiplyScalar(k);
 
+/* ---------- mangas arremangadas: tu soldado con los brazos descubiertos, como en primera persona ---------- */
+// El modelo no tiene brazos debajo de la chaqueta, pero la textura del cuerpo («Body») todavía trae la piel de los dos
+// brazos (franjas horizontales, la mano hacia la derecha). La manga, desde un poco arriba del codo hasta la muñeca,
+// pasa a usar esa piel (mapeada como un cilindro alrededor de los huesos); el antebrazo además se afina un poco.
+// Posición a lo largo del brazo (t): −1 en el hombro, 0 en el codo, 1 en la muñeca.
+const SLEEVE = {
+  from: -0.3, // la manga arremangada termina acá (un poco arriba del codo)
+  thin: 0.84, // cuánto se afina el antebrazo (radio)
+  u: [0.71, 0.86], // codo → muñeca en la textura de la piel
+  uUpper: 0.11, // hombro → codo en la textura (hacia la izquierda)
+  v: { Left: 0.605, Right: 0.785 }, // centro de cada brazo (la franja más oscura es el dorso, con vello)
+  around: 0.18, // alto de cada franja: una vuelta completa al brazo
+};
+function rollSleeves(root) {
+  if (root.userData.sleeves) return;
+  let jacket = null, body = null;
+  root.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const names = [].concat(o.material).map((m) => m.name);
+    if (names.includes('material_6')) jacket = o;
+    if (names.includes('Body')) body = o;
+  });
+  if (!jacket || !body || Array.isArray(jacket.material)) return;
+  root.userData.sleeves = true;
+  const bones = jacket.skeleton.bones;
+  const idx = (n) => bones.findIndex((b) => b.name === 'mixamorig' + n);
+  const inv = new THREE.Matrix4();
+  const bindPos = (i) => new THREE.Vector3().setFromMatrixPosition(inv.copy(jacket.skeleton.boneInverses[i]).invert());
+  // un tramo del brazo (del hueso a hacia b): eje, largo y referencias para medir el ángulo alrededor
+  const segment = (a, b) => {
+    const axis = b.clone().sub(a), len = axis.length();
+    axis.divideScalar(len);
+    const up = new THREE.Vector3(0, 1, 0).projectOnPlane(axis).normalize(); // en la pose de T: el dorso mira para arriba
+    return { a, axis, len, up, across: new THREE.Vector3().crossVectors(axis, up) };
+  };
+  const sides = ['Left', 'Right'].map((side) => {
+    const arm = idx(side + 'Arm'), fore = idx(side + 'ForeArm'), hand = idx(side + 'Hand');
+    if (arm < 0 || fore < 0 || hand < 0) return null;
+    const shoulder = bindPos(arm), elbow = bindPos(fore), wrist = bindPos(hand);
+    return { side, arm, fore, hand, lower: segment(elbow, wrist), upper: segment(shoulder, elbow) };
+  }).filter(Boolean);
+  if (!sides.length) return;
+
+  const geo = jacket.geometry.index ? jacket.geometry.toNonIndexed() : jacket.geometry.clone();
+  const pos = geo.attributes.position, uv = geo.attributes.uv;
+  const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
+  const n = pos.count;
+  const p = new THREE.Vector3(), q = new THREE.Vector3(), r = new THREE.Vector3();
+  // (bindMatrixInverse no sirve: en modo «attached» three.js la pisa con la inversa de la posición actual en el mundo)
+  const bind = jacket.bindMatrix, unbind = bind.clone().invert();
+  // cada vértice: ¿de qué brazo es (peso del brazo, el antebrazo y la mano)? y dónde queda a lo largo y alrededor
+  const info = new Array(n);
+  for (let i = 0; i < n; i++) {
+    let best = null, bw = 0.5, lowerW = 0, upperW = 0;
+    for (const s of sides) {
+      let lw = 0, uw = 0;
+      for (let k = 0; k < 4; k++) {
+        const j = si.getComponent(i, k), w = sw.getComponent(i, k);
+        if (j === s.fore || j === s.hand) lw += w;
+        else if (j === s.arm) uw += w;
+      }
+      if (lw + uw > bw) { bw = lw + uw; best = s; lowerW = lw; upperW = uw; }
+    }
+    if (!best) { info[i] = null; continue; }
+    p.fromBufferAttribute(pos, i).applyMatrix4(bind);
+    const seg = lowerW >= upperW ? best.lower : best.upper;
+    const along = q.copy(p).sub(seg.a).dot(seg.axis) / seg.len;
+    r.copy(p).sub(seg.a).addScaledVector(seg.axis, -along * seg.len); // del eje hacia afuera
+    const t = seg === best.lower ? along : along - 1;
+    info[i] = { s: best, t, ang: Math.atan2(r.dot(seg.across), r.dot(seg.up)), r: r.clone() };
+  }
+  // el antebrazo se afina en el medio (todos los vértices del brazo, manga incluida: no se abren huecos en el borde)
+  for (let i = 0; i < n; i++) {
+    const f = info[i];
+    if (!f) continue;
+    // (en la muñeca vuelve al grosor original: si no, asoma el borde interno del guante)
+    const k = 1 - (1 - SLEEVE.thin) * THREE.MathUtils.smoothstep(f.t, 0.05, 0.5) * (1 - THREE.MathUtils.smoothstep(f.t, 0.7, 0.92));
+    p.fromBufferAttribute(pos, i).applyMatrix4(bind).addScaledVector(f.r, k - 1).applyMatrix4(unbind);
+    pos.setXYZ(i, p.x, p.y, p.z);
+  }
+  // triángulos de piel: los tres vértices en el mismo brazo, pasando la manga arremangada
+  const tris = n / 3, skin = [];
+  for (let t = 0; t < tris; t++) {
+    const fs = [info[t * 3], info[t * 3 + 1], info[t * 3 + 2]];
+    if (fs.every((f) => f && f.s === fs[0].s && f.t > SLEEVE.from)) skin.push(t);
+  }
+  if (!skin.length) return;
+  for (const t of skin) {
+    const fs = [info[t * 3], info[t * 3 + 1], info[t * 3 + 2]];
+    // la costura queda debajo del brazo: un triángulo que la cruza se arma del mismo lado
+    const angs = fs.map((f) => f.ang);
+    if (Math.max(...angs) - Math.min(...angs) > Math.PI) for (let k = 0; k < 3; k++) if (angs[k] < 0) angs[k] += Math.PI * 2;
+    for (let k = 0; k < 3; k++) {
+      const f = fs[k];
+      const u = f.t >= 0 ? THREE.MathUtils.lerp(SLEEVE.u[0], SLEEVE.u[1], f.t) : SLEEVE.u[0] + f.t * SLEEVE.uUpper;
+      uv.setXY(t * 3 + k, u, SLEEVE.v[f.s.side] + (angs[k] / (Math.PI * 2)) * SLEEVE.around);
+    }
+  }
+  // reordena: primero la chaqueta, después la piel (un grupo por material)
+  const isSkin = new Uint8Array(tris);
+  for (const t of skin) isSkin[t] = 1;
+  const order = [];
+  for (let t = 0; t < tris; t++) if (!isSkin[t]) order.push(t);
+  const nJacket = order.length;
+  for (const t of skin) order.push(t);
+  for (const name in geo.attributes) {
+    const at = geo.attributes[name], size = at.itemSize, src = at.array, dst = new src.constructor(src.length);
+    order.forEach((t, j) => dst.set(src.subarray(t * 3 * size, (t + 1) * 3 * size), j * 3 * size));
+    geo.setAttribute(name, new THREE.BufferAttribute(dst, size, at.normalized));
+  }
+  geo.clearGroups();
+  geo.addGroup(0, nJacket * 3, 0);
+  geo.addGroup(nJacket * 3, skin.length * 3, 1);
+  geo.computeBoundingSphere();
+  jacket.geometry = geo;
+  const skinMat = [].concat(body.material).find((m) => m.name === 'Body');
+  jacket.material = [jacket.material, skinMat];
+}
+
 /** Viste el soldado (el grupo que devuelve loadSoldier) con el avatar. Asíncrona la primera vez (zona del chaleco). */
 export async function dressAvatar(root, avatar) {
   const a = sanitizeAvatar(avatar);
   const av = prepare(root);
+  rollSleeves(root);
   const M = av.mats;
   // telas
   const jacket = M.material_6;

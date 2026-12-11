@@ -391,6 +391,13 @@ body.in-section #voucher-btn, body.in-section #voucher-hud, body.in-section #tea
 /* ---------------- Juego «Jugar en equipo» (2 contra 2): mismo botón que el voucher, en verde ---------------- */
 #team-btn { background: linear-gradient(#5fd36a, #2f9a3c); border-color: #0f3d16; color: #08200c; animation-name: team-pulse; }
 @keyframes team-pulse { 50% { box-shadow: 0 6px 22px rgba(0, 0, 0, .45), 0 0 0 10px rgba(80, 210, 100, 0); } }
+/* aro dorado que late alrededor del botón, como el de las placas de redes del escenario: invita a presionarlo */
+#team-btn::after {
+  content: ''; position: absolute; inset: -5px; border-radius: 999px; border: 4px solid #ffc83d; pointer-events: none;
+  animation: team-halo 1.43s ease-in-out infinite;
+}
+@keyframes team-halo { 0%, 100% { inset: -5px; opacity: .6; } 50% { inset: -9px; opacity: 1; } }
+body.walking #team-btn::after { display: none; }
 #team-hud .th-mine { color: #ff9a8a; }
 #team-hud .th-blue { color: #9cc4ff; }
 /* botón para terminar la partida antes de tiempo (el contador no recibe toques: el botón sí) */
