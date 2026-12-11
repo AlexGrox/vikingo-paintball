@@ -232,13 +232,23 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
   const ws = new THREE.Vector3(), pq = new THREE.Quaternion(), axis = new THREE.Vector3(), tq = new THREE.Quaternion();
   const UP = new THREE.Vector3(0, 1, 0);
 
+  // Los giros se suman a la pose de la animación. Si la animación no avanzó (quieto, o en pausa con dt = 0) three.js no
+  // vuelve a escribir los huesos, y el giro del cuadro anterior seguía ahí: se acumulaba y el torso daba vueltas sin
+  // parar. Por eso se guarda la pose de la animación de cada hueso girado y se repone antes de girar de nuevo.
+  const twisted = new Map(); // hueso → { pose: de la animación, done: como quedó girado }
+  function untwist() {
+    for (const [bn, t] of twisted) if (bn.quaternion.equals(t.done)) bn.quaternion.copy(t.pose);
+    twisted.clear();
+  }
   /** Gira la columna alrededor de la vertical del mundo (repartido entre las vértebras) */
   function twist(yaw, bones = spine) {
     if (Math.abs(yaw) < 1e-4) return;
     for (const bn of bones) {
+      if (!twisted.has(bn)) twisted.set(bn, { pose: bn.quaternion.clone(), done: new THREE.Quaternion() });
       bn.parent.getWorldQuaternion(pq).invert();
       axis.copy(UP).applyQuaternion(pq);
       bn.quaternion.premultiply(tq.setFromAxisAngle(axis, yaw / bones.length));
+      twisted.get(bn).done.copy(bn.quaternion);
       bn.updateMatrixWorld(true);
     }
   }
@@ -291,6 +301,7 @@ export function buildSoldier(gltf, { shadows = false, vest = null } = {}) {
       }
     }
     mixer.update(0);
+    untwist();
     root.updateMatrixWorld(true);
     // el torso gira hacia el blanco; agachado, además corrige el desvío del cañón de esa pose (sin blanco, mira al frente)
     if (jw > 0 && hips) twist(JUMP_TURN * jw * (1 - bw), [hips]);

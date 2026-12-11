@@ -1054,6 +1054,37 @@ const RIFLE_TRIGGER = { x: -0.5222, y: -0.0628 }; // gatillo en el archivo del r
 const RIFLE_LOGO = { src: 'img/logo-vikingo.webp', x: -0.531, y: -0.021, size: 0.045 };
 let rifleTemplatePromise = null;
 
+// los brazos del archivo son finitos al lado de los de tu soldado en la vista desde atrás: la piel se infla hacia afuera
+// (m); cerca del guante no cambia (la muñeca y los dedos que asoman del guante sin dedos) y a partir de `full` del todo
+const ARM_GROW = { by: 0.013, from: 0.035, full: 0.1 };
+function thickenArms(skin, glove) {
+  const p = skin.attributes.position, nr = skin.attributes.normal, gp = glove.attributes.position;
+  // normal promedio por posición: los vértices repetidos en las costuras de la textura se mueven juntos (sin rajas)
+  const key = (i) => `${p.getX(i).toFixed(4)},${p.getY(i).toFixed(4)},${p.getZ(i).toFixed(4)}`;
+  const sum = new Map();
+  for (let i = 0; i < p.count; i++) {
+    const k = key(i), s = sum.get(k) || [0, 0, 0];
+    s[0] += nr.getX(i); s[1] += nr.getY(i); s[2] += nr.getZ(i);
+    sum.set(k, s);
+  }
+  const n = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    let d2 = Infinity;
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    for (let j = 0; j < gp.count; j++) {
+      const dx = gp.getX(j) - x, dy = gp.getY(j) - y, dz = gp.getZ(j) - z;
+      const d = dx * dx + dy * dy + dz * dz;
+      if (d < d2) d2 = d;
+    }
+    const k = THREE.MathUtils.smoothstep(Math.sqrt(d2), ARM_GROW.from, ARM_GROW.full);
+    if (!k) continue;
+    n.fromArray(sum.get(key(i))).normalize().multiplyScalar(ARM_GROW.by * k);
+    p.setXYZ(i, x + n.x, y + n.y, z + n.z);
+  }
+  p.needsUpdate = true;
+  skin.computeBoundingSphere();
+}
+
 function loadHands() {
   return new GLTFLoader().loadAsync(HANDS_GLB).then((gltf) => {
     gltf.scene.updateMatrixWorld(true);
@@ -1065,6 +1096,8 @@ function loadHands() {
       o.material.color.multiplyScalar(HANDS_TONE[o.material.name] ?? 1);
       parts.push({ geo: g, mat: o.material });
     });
+    const skin = parts.find((x) => x.mat.name === 'piel'), glove = parts.find((x) => x.mat.name === 'guante');
+    if (skin && glove) thickenArms(skin.geo, glove.geo);
     return parts;
   });
 }
@@ -2326,6 +2359,11 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         const p = ahead(x, z);
         return Math.abs(p.lx) <= 2.1 && p.lz >= front && p.lz <= front + 0.4 + SHOP_REACH;
       },
+      /** ¿Detrás del mostrador (en el hueco hasta la pared)? Ahí se ofrece agacharse, como junto a un tacho */
+      behind(x, z) {
+        const p = ahead(x, z);
+        return Math.abs(p.lx) <= 1.95 && p.lz >= -1.2 && p.lz <= 0.53;
+      },
     };
   })();
   const teamApi = { onEvent: null }; // la partida (team.js) se entera de las bajas
@@ -2516,12 +2554,15 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   colliders.push({ x: -2.1, z: -26.6, r: 0.3 }, { x: 2.1, z: -26.6, r: 0.3 }); // postes del cartel de Juegos
   colliders.push({ x: STATIONS.reservas.prop[0], z: STATIONS.reservas.prop[1], r: 4.8 }); // casa larga
   {
-    // puesto de mercado con su forma real (mostrador, pared de atrás y costados como un solo bloque, más las cajas de
-    // cartón): se puede llegar caminando hasta pegado al mostrador para recargar bolitas
+    // puesto de mercado con su forma real: mostrador, pared de atrás, los cuatro postes y las cajas de cartón. Se puede
+    // llegar caminando hasta pegado al mostrador para recargar bolitas y meterse por los costados al hueco entre el
+    // mostrador y la pared, para cubrirse detrás del mostrador
     const st = STATIONS.tienda, c = Math.cos(st.rot), s = Math.sin(st.rot);
-    const local = (lx, lz, hw, hd) =>
-      colliders.push(...boxColliders(st.prop[0] + lx * c + lz * s, st.prop[1] - lx * s + lz * c, hw, hd, st.rot, 0.5));
-    local(0, 0.04, 1.95, 1.34); // de la pared de atrás (−1,3) al frente del mostrador (1,375)
+    const local = (lx, lz, hw, hd, cell = 0.5) =>
+      colliders.push(...boxColliders(st.prop[0] + lx * c + lz * s, st.prop[1] - lx * s + lz * c, hw, hd, st.rot, cell));
+    local(0, 0.95, 1.8, 0.425); // mostrador
+    local(0, -1.25, 1.9, 0.05, 0.25); // pared de atrás (círculos chicos: no se comen el hueco)
+    for (const [lx, lz] of [[-1.9, -1.2], [1.9, -1.2], [-1.9, 1.3], [1.9, 1.3]]) local(lx, lz, 0.08, 0.08); // postes
     local(2.45, 1.4, 0.3, 0.25); // cajas
     local(-2.5, 1.2, 0.3, 0.25);
   }
@@ -3188,7 +3229,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   /** ¿Hay un tacho o una tarima al lado? */
   function nearCover() {
     if (!WALK.active || !team.active || team.playerOut) return false;
-    return drumSpots.some((c) => Math.hypot(c.x - WALK.x, c.z - WALK.z) < COVER_NEAR);
+    return SHOP.behind(WALK.x, WALK.z) || drumSpots.some((c) => Math.hypot(c.x - WALK.x, c.z - WALK.z) < COVER_NEAR);
   }
   function setCrouch(on) {
     on = !!on && WALK.active && !team.playerOut;
