@@ -18,9 +18,9 @@
 import { el, modal, toast } from './ui.js';
 import { trackEvent } from './analytics.js';
 import { floatMessage } from './screen-splats.js';
-import { accountPanel, getAccount, battleStart, battleEnd, loadProfile } from './cuenta.js';
+import { accountPanel, getAccount, battleStart, battleEnd, loadProfile, matchStart, matchEnd } from './cuenta.js';
 import { openAvatarDialog } from './perfil.js';
-import { TEAM_SIZE } from './device.js';
+import { TEAM_SIZE, IS_MOBILE } from './device.js';
 
 const SECONDS = 300;
 const LABEL = `Jugar en equipo ${TEAM_SIZE} vs ${TEAM_SIZE}`;
@@ -126,6 +126,10 @@ async function startGame() {
   const now = performance.now();
   game = { startedAt: now, endAt: now + SECONDS * 1000, timer: setInterval(tick, 250), over: false, score: { red: 0, blue: 0 }, mine: 0, deaths: 0, out: false, pausedAt: 0, pausedTotal: 0,
     tokenP: battleStart() }; // con cuenta de Google: permiso para guardar la batalla (si falla, se juega igual)
+  // toda partida (con o sin cuenta) queda anotada en la planilla del dueño, hoja «Partidas en solitario»
+  const g = game;
+  g.matchP = matchStart({ tipo: 'solitario', tamano: TEAM_SIZE, celular: IS_MOBILE });
+  g.matchP.then((id) => { g.matchId = id; });
   s.team.onEvent = onEvent;
   s.setNavLocked(true);
   onStartCb && onStartCb();
@@ -179,6 +183,7 @@ function quit() {
   clearInterval(g.timer);
   trackEvent('equipo_salir', { bajas_equipo: g.score.red, bajas_azul: g.score.blue, bajas_propias: g.mine, segundos: playedSeconds(g) });
   saveBattle(g, true); // queda anotada como abandonada (sin puntos)
+  logMatch(g, 'salio');
   end();
 }
 
@@ -186,6 +191,18 @@ function quit() {
 function playedSeconds(g) {
   return Math.round(((g.pausedAt || performance.now()) - g.startedAt - g.pausedTotal) / 1000);
 }
+
+/** Completa la fila de la partida en el registro (una sola vez). fin: 'completa' | 'salio' | 'cerro' */
+function logMatch(g, fin, beacon = false) {
+  if (g.logged || !g.matchP) return;
+  g.logged = true;
+  const data = { tipo: 'solitario', fin, rojo: g.score.red, azul: g.score.blue, propias: g.mine, eliminado: g.deaths,
+    segundos: fin === 'completa' ? SECONDS : playedSeconds(g) };
+  if (beacon) matchEnd(g.matchId, data, true); // la página se cierra: no se puede esperar al ID
+  else g.matchP.then((id) => matchEnd(id, data));
+}
+// cerrar la pestaña o irse a otra página en medio de la partida
+addEventListener('pagehide', () => { if (game && !game.over) logMatch(game, 'cerro', true); });
 
 /** Anota la batalla en la planilla (solo con cuenta de Google). Devuelve la respuesta del registro o null. */
 async function saveBattle(g, abandoned) {
@@ -302,6 +319,7 @@ function finish() {
   trackEvent('equipo_' + result, { bajas_equipo: red, bajas_azul: blue, bajas_propias: g.mine });
   floatMessage({ ganado: '¡Ganó tu equipo!', perdido: 'Ganó el equipo azul', empate: '¡Empate!' }[result]);
   const saved = saveBattle(g, false); // se guarda mientras se ve el final
+  logMatch(g, 'completa');
   // se ve el final en el campo y después el cartel
   setTimeout(() => {
     end();

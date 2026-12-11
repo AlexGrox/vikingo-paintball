@@ -6,6 +6,8 @@
      verifica la cuenta y da una sesión de 6 horas; «batalla_inicio» da un permiso por partida
      y «batalla_fin» la anota y devuelve los puntos y los totales del jugador.
    - «Mi perfil» (perfil.js): «perfil» trae el apodo, el soldado 3D y los totales; «perfil_guardar» los guarda.
+   - Registro de partidas (con o sin cuenta): «partida_inicio» agrega la fila «En juego» en la hoja «Partidas en
+     solitario» o «Partidas con amigos» y «partida_fin» la completa (matchStart / matchEnd).
    - En el navegador quedan la sesión (nombre, e-mail y el número de sesión, unas horas) y el perfil (apodo y
      soldado, para vestir el arma y los guantes del juego sin esperar al registro) hasta «Usar otra cuenta».
    ========================================================================== */
@@ -200,6 +202,29 @@ function renderGisButton(gis, slot) {
 
 function legalNote(start) {
   return el('p.form-note', {}, start, el('a', { href: '/privacidad/', target: '_blank', rel: 'noopener' }, 'política de privacidad'), '.');
+}
+
+/* ---------- registro de partidas (todas, con o sin cuenta) ---------- */
+/** Anota que empezó una partida. info: { tipo: 'solitario'|'amigos', tamano, ... }.
+ *  Devuelve su ID, o null si no se pudo (se juega igual). */
+export async function matchStart(info) {
+  try {
+    const r = await api('partida_inicio', { ...info, sid: getAccount()?.sid || '' });
+    if (r.ok) return r.id;
+    console.warn('Partida sin anotar:', r.error);
+  } catch (e) {
+    console.warn('Partida sin anotar:', e.message);
+  }
+  return null;
+}
+
+/** Completa la fila de la partida. data: { tipo, fin: 'completa'|'salio'|'cerro'|'vacia', rojo, azul, segundos, ... }.
+ *  beacon: al cerrar la página (se manda igual aunque la página se cierre; no espera respuesta) */
+export function matchEnd(id, data, beacon = false) {
+  if (!id || !url()) return;
+  const body = JSON.stringify({ action: 'partida_fin', id, ...data });
+  if (beacon && navigator.sendBeacon) { navigator.sendBeacon(url(), body); return; }
+  fetch(url(), { method: 'POST', body, redirect: 'follow', keepalive: true }).catch(() => { /* sin conexión: queda «Sin terminar» */ });
 }
 
 /* ---------- batallas ---------- */

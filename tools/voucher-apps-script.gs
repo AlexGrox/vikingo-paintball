@@ -27,6 +27,11 @@
    - «Mi perfil» (/perfil/): quien entra con Google ve sus totales, elige un apodo y arma su soldado 3D
      (colores de camuflaje, chaleco, máscara, guantes, borceguíes, arma y tolva). Se guardan en las
      columnas «Apodo» y «Personaje» de la hoja «Jugadores» (acciones perfil y perfil_guardar).
+   - Registro de partidas (con o sin cuenta): al empezar, la web avisa «partida_inicio» y queda una fila
+     «En juego» en la hoja «Partidas en solitario» (contra la computadora) o «Partidas con amigos» (en línea);
+     al terminar, «partida_fin» completa cómo terminó, la duración, las bajas y el resultado. Las que
+     nadie cierra pasan solas a «Sin terminar» en la revisión diaria. La hoja «Resumen de partidas» cuenta
+     cuántas hay por día, por mes y en total, con un gráfico (son fórmulas: se actualiza sola).
    ========================================================================== */
 
 const CONFIG = {
@@ -60,6 +65,11 @@ const CONFIG = {
   MAX_BATALLAS_POR_DIA: 60,      // por cuenta (frena abusos)
   BATALLA_SEGUNDOS: 300,         // lo que dura una partida completa en la web
   PUNTOS: { BAJA: 100, GANAR: 300, EMPATE: 100, ELIMINADO: -50 }, // la partida nunca da menos de 0
+  // Registro de partidas (todas, con o sin cuenta)
+  HOJA_SOLITARIO: 'Partidas en solitario', // contra la computadora («Jugar en equipo»)
+  HOJA_AMIGOS: 'Partidas con amigos',      // en línea («Jugar con amigos»)
+  HOJA_RESUMEN: 'Resumen de partidas',     // totales por día y por mes (fórmulas)
+  MAX_PARTIDAS_POR_DIA: 3000,              // tope de filas nuevas por día (frena abusos)
 };
 
 const COLUMNAS = ['Fecha', 'Código', 'E-mail', 'Premio', 'Vence', 'Aciertos', 'Segundos de juego', 'Dispositivo', 'Estado', 'Inicio de la partida', 'ID del dispositivo'];
@@ -86,6 +96,8 @@ function doPost(e) {
   if (data.action === 'batalla_fin') return out(batallaFin(data));
   if (data.action === 'perfil') return out(perfil(data));
   if (data.action === 'perfil_guardar') return out(perfilGuardar(data));
+  if (data.action === 'partida_inicio') return out(partidaInicio(data));
+  if (data.action === 'partida_fin') return out(partidaFin(data));
   return out({ ok: false, error: 'Acción desconocida.' });
 }
 
@@ -641,6 +653,170 @@ function getPlayersSheet() {
   return sh;
 }
 
+/* ---------- registro de partidas (en solitario y con amigos) ---------- */
+const COLUMNAS_SOLITARIO = ['Fecha', 'ID', 'Jugador', 'Modo', 'Dispositivo', 'Cómo terminó', 'Duración', 'Bajas rojo', 'Bajas azul', 'Bajas propias', 'Veces eliminado', 'Resultado'];
+const COLUMNAS_AMIGOS = ['Fecha', 'ID', 'Sala', 'Admin', 'Pública / Privada', 'Modo', 'Jugadores rojo', 'Jugadores azul', 'IA rojo', 'IA azul', 'Celulares', 'Compus', 'Cómo terminó', 'Duración', 'Bajas rojo', 'Bajas azul', 'Ganador'];
+// columna «Cómo terminó» (desde 1): 6 en solitario, 13 con amigos
+const FINALES = { completa: 'Completa', salio: 'Salió antes', cerro: 'Cerró la página', vacia: 'Se fueron todos' };
+
+/** Empieza una partida: agrega su fila «En juego» y devuelve su ID (para completarla al terminar) */
+function partidaInicio(d) {
+  const amigos = d.tipo === 'amigos';
+  const cache = CacheService.getScriptCache();
+  const dayKey = 'pj_' + fmt(new Date(), 'yyyyMMdd');
+  const count = Number(cache.get(dayKey) || 0);
+  if (count >= CONFIG.MAX_PARTIDAS_POR_DIA) return { ok: false, error: 'Por hoy no se anotan más partidas.' };
+  cache.put(dayKey, String(count + 1), 21600);
+  const size = Number(d.tamano) === 6 ? 6 : 3;
+  const modo = size + ' vs ' + size;
+  const int = (v) => Math.max(0, Math.min(size * 2, Math.floor(Number(v) || 0)));
+  const id = 'PJ-' + randomCode(7);
+  const now = new Date();
+  const row = amigos
+    ? [now, id, text(d.sala, 30) || 'Sin nombre', text(d.admin, 20), d.privada ? 'Privada' : 'Pública', modo,
+       int(d.rojo), int(d.azul), int(d.iaRojo), int(d.iaAzul), int(d.celulares), int(d.compus), 'En juego', '', '', '', '']
+    : [now, id, text(d.sid ? cache.get('n_' + d.sid) : '', 40) || 'Sin cuenta', modo, d.celular ? 'Celular' : 'Compu',
+       'En juego', '', '', '', '', '', ''];
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    (amigos ? getFriendsSheet() : getSoloSheet()).appendRow(row);
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, id: id };
+}
+
+/** Termina una partida: completa su fila (una sola vez: solo si sigue «En juego») */
+function partidaFin(d) {
+  const id = String(d.id || '');
+  if (!/^PJ-[A-Z0-9]{7}$/.test(id)) return { ok: false, error: 'Partida desconocida.' };
+  const amigos = d.tipo === 'amigos';
+  const int = (v) => Math.max(0, Math.min(999, Math.floor(Number(v) || 0)));
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = amigos ? getFriendsSheet() : getSoloSheet();
+    const found = sh.getRange('B:B').createTextFinder(id).matchEntireCell(true).findNext();
+    if (!found) return { ok: false, error: 'Partida desconocida.' };
+    const r = found.getRow();
+    const col = amigos ? 13 : 6;
+    const [date] = sh.getRange(r, 1).getValues()[0];
+    if (sh.getRange(r, col).getValue() !== 'En juego') return { ok: false, error: 'La partida ya estaba anotada.' };
+    // la duración nunca supera el tiempo que pasó de verdad desde que empezó
+    const real = date instanceof Date ? Math.round((Date.now() - date.getTime()) / 1000) : 0;
+    const secs = Math.min(real + 5, int(d.segundos) || real, 3600);
+    const fin = FINALES[d.fin] || FINALES.cerro;
+    const red = int(d.rojo), blue = int(d.azul);
+    const done = fin === FINALES.completa;
+    if (amigos) {
+      const winner = !done ? '—' : red > blue ? 'Rojo' : red < blue ? 'Azul' : 'Empate';
+      sh.getRange(r, col, 1, 5).setValues([[fin, secs / 86400, red, blue, winner]]);
+    } else {
+      const result = !done ? '—' : red > blue ? 'Ganó' : red < blue ? 'Perdió' : 'Empate'; // el jugador va en el rojo
+      sh.getRange(r, col, 1, 7).setValues([[fin, secs / 86400, red, blue, int(d.propias), int(d.eliminado), result]]);
+    }
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Revisión diaria: las que siguen «En juego» después de 3 horas pasan a «Sin terminar» */
+function cerrarPartidasViejas() {
+  const limit = Date.now() - 3 * 3600000;
+  [[getSoloSheet(), 6], [getFriendsSheet(), 13]].forEach(([sh, col]) => {
+    const last = sh.getLastRow();
+    if (last < 2) return;
+    const from = Math.max(2, last - 2000); // alcanza con las últimas (las viejas ya se revisaron)
+    const dates = sh.getRange(from, 1, last - from + 1, 1).getValues();
+    const states = sh.getRange(from, col, last - from + 1, 1).getValues();
+    states.forEach((st, i) => {
+      if (st[0] === 'En juego' && dates[i][0] instanceof Date && dates[i][0].getTime() < limit) sh.getRange(from + i, col).setValue('Sin terminar');
+    });
+  });
+}
+
+function getSoloSheet() {
+  return headedSheet(CONFIG.HOJA_SOLITARIO, COLUMNAS_SOLITARIO, { A: 'dd/MM/yyyy HH:mm', G: '[m]:ss' });
+}
+function getFriendsSheet() {
+  return headedSheet(CONFIG.HOJA_AMIGOS, COLUMNAS_AMIGOS, { A: 'dd/MM/yyyy HH:mm', N: '[m]:ss' });
+}
+
+/** Hoja «Resumen de partidas»: fórmulas que cuentan las filas de las otras dos (se arma una sola vez) */
+function getSummarySheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(CONFIG.HOJA_RESUMEN);
+  if (sh) return sh;
+  getSoloSheet();
+  getFriendsSheet();
+  sh = ss.insertSheet(CONFIG.HOJA_RESUMEN);
+  const S = "'" + CONFIG.HOJA_SOLITARIO + "'!", A = "'" + CONFIG.HOJA_AMIGOS + "'!";
+  const both = (f) => [f(S + 'A:A'), f(A + 'A:A')];
+  const gold = (range) => range.setFontWeight('bold').setBackground('#e8b13a');
+  sh.getRange('A1').setValue('Resumen de partidas').setFontWeight('bold').setFontSize(14);
+  sh.getRange('A2').setValue('Se actualiza solo. «Completas» = jugadas hasta el final del reloj.').setFontColor('#777777');
+  gold(sh.getRange('A4:D4').setValues([['', 'En solitario', 'Con amigos', 'Total']]));
+  const rows = [
+    ['Hoy', ...both((c) => '=COUNTIFS(' + c + ',">="&TODAY())')],
+    ['Últimos 7 días', ...both((c) => '=COUNTIFS(' + c + ',">="&TODAY()-6)')],
+    ['Este mes', ...both((c) => '=COUNTIFS(' + c + ',">="&EOMONTH(TODAY(),-1)+1)')],
+    ['Desde el principio', ...both((c) => '=MAX(0,COUNTA(' + c + ')-1)')],
+    ['Completas (desde el principio)', '=COUNTIF(' + S + 'F:F,"Completa")', '=COUNTIF(' + A + 'M:M,"Completa")'],
+  ];
+  rows.forEach((r, i) => {
+    sh.getRange(5 + i, 1, 1, 3).setValues([r]);
+    sh.getRange(5 + i, 4).setFormula('=B' + (5 + i) + '+C' + (5 + i));
+  });
+  sh.getRange('A5:A9').setFontWeight('bold');
+  // por día (últimos 30) y por mes (últimos 12)
+  gold(sh.getRange('A11:C11').setValues([['Día', 'En solitario', 'Con amigos']]));
+  gold(sh.getRange('E11:G11').setValues([['Mes', 'En solitario', 'Con amigos']]));
+  const days = [], months = [];
+  for (let i = 0; i < 30; i++) {
+    const r = 12 + i;
+    days.push(['=TODAY()-' + i, ...both((c) => '=COUNTIFS(' + c + ',">="&A' + r + ',' + c + ',"<"&A' + r + '+1)')]);
+    if (i < 12) months.push(['=EDATE(EOMONTH(TODAY(),-1)+1,-' + i + ')', ...both((c) => '=COUNTIFS(' + c + ',">="&E' + r + ',' + c + ',"<"&EDATE(E' + r + ',1))')]);
+  }
+  sh.getRange(12, 1, 30, 3).setFormulas(days);
+  sh.getRange(12, 5, 12, 3).setFormulas(months);
+  sh.getRange('A12:A41').setNumberFormat('ddd dd/MM');
+  sh.getRange('E12:E23').setNumberFormat('mmmm yyyy');
+  sh.setColumnWidth(1, 210);
+  sh.setColumnWidths(2, 3, 110);
+  sh.setColumnWidth(5, 130);
+  sh.setColumnWidths(6, 2, 110);
+  sh.setFrozenRows(0);
+  const chart = sh.newChart()
+    .setChartType(Charts.ChartType.COLUMN)
+    .addRange(sh.getRange('A11:C41'))
+    .setNumHeaders(1)
+    .setPosition(4, 9, 0, 0)
+    .setOption('title', 'Partidas por día (últimos 30)')
+    .setOption('isStacked', true)
+    .setOption('hAxis.direction', -1) // de izquierda a derecha: del más viejo a hoy
+    .setOption('colors', ['#e8b13a', '#2e7d32'])
+    .setOption('width', 720)
+    .setOption('height', 360)
+    .build();
+  sh.insertChart(chart);
+  return sh;
+}
+
+/** Texto del visitante: sin espacios de más, recortado y sin fórmulas */
+function text(v, max) {
+  return cell(String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max));
+}
+
+/** Ejecutalo una vez a mano (botón ▶) para crear las hojas del registro de partidas y su resumen. */
+function prepararRegistroPartidas() {
+  getSoloSheet();
+  getFriendsSheet();
+  getSummarySheet();
+  Logger.log('Listo: hojas «' + CONFIG.HOJA_SOLITARIO + '», «' + CONFIG.HOJA_AMIGOS + '» y «' + CONFIG.HOJA_RESUMEN + '».');
+}
+
 /* ---------- Mi perfil: apodo y soldado 3D ---------- */
 /** Fila de la cuenta en «Jugadores» (índice desde 0 entre los datos, o -1) y sus valores */
 function playerRow(sh, email) {
@@ -791,6 +967,7 @@ function marcarVencidos() {
   });
   Logger.log('Vouchers marcados como vencidos: ' + cambios);
   limpiarPartidas(); // la revisión diaria también borra las partidas viejas
+  try { cerrarPartidasViejas(); } catch (err) { Logger.log(err.message); } // y cierra las del registro que nadie terminó
   try { actualizarProductos(); } catch (err) { Logger.log(err.message); } // y copia los precios de la tienda
 }
 
@@ -812,6 +989,7 @@ function prepararHoja() {
   getOrdersSheet();
   getBattlesSheet();
   getPlayersSheet();
+  getSummarySheet(); // y las del registro de partidas
   try { actualizarProductos(); } catch (err) { getProductsSheet(); Logger.log(err.message); }
   if (CONFIG.GOOGLE_CLIENT_ID) UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=x', { muteHttpExceptions: true }); // pide el permiso para consultar a Google
   Logger.log('Hoja lista. Avisos a: ' + (CONFIG.AVISAR_A || Session.getEffectiveUser().getEmail()));
