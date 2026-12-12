@@ -197,7 +197,7 @@ async function openRoom(id, me, { fresh }) {
   const emit = (ev, x) => handlers[ev].forEach((f) => { try { f(x); } catch (e) { console.error(e); } });
   const myRef = D.ref(db, `salas/${id}/jugadores/${me.uid}`);
   await D.onDisconnect(myRef).remove();
-  let room = null, closed = false, lastStartRound = -1, tick = 0;
+  let room = null, closed = false, lastStartRound = -1, tick = 0, bandoBefore = '';
   const offs = [];
   const queue = []; let sending = false, lastSent = 0;
   const known = new Map(); // uid → alias (para avisar quién se fue)
@@ -232,6 +232,7 @@ async function openRoom(id, me, { fresh }) {
     if (!r) { if (!closed) { closed = true; cleanup(); emit('gone', { motivo: 'borrada' }); } return; }
     const prev = room;
     room = r;
+    bandoBefore = r.jugadores.find((j) => j.uid === me.uid)?.bando || bandoBefore;
     const mine = r.jugadores.find((j) => j.uid === me.uid);
     if (!mine && prev && prev.jugadores.some((j) => j.uid === me.uid)) {
       // me sacaron (o se cortó y Firebase me quitó): si estoy echado, no vuelvo
@@ -245,6 +246,20 @@ async function openRoom(id, me, { fresh }) {
     r.jugadores.forEach((j) => known.set(j.uid, j.alias));
     emit('room', r);
     if (r.estado === 'juego' && r.ronda !== lastStartRound) { lastStartRound = r.ronda; emit('start', r); }
+  }));
+  // si se corta la conexión (un túnel, otra app en el celular), Firebase te saca de la sala; al volver la conexión
+  // hay que volver a dejar armado el «si me desconecto, sacame» (y la sala te vuelve a poner: ver arriba)
+  let wasOff = false;
+  offs.push(D.onValue(D.ref(db, '.info/connected'), (s) => {
+    if (!s.val()) { wasOff = true; return; }
+    if (!wasOff || closed) return;
+    wasOff = false;
+    D.onDisconnect(myRef).remove().catch(() => {});
+    if (room && !room.jugadores.some((j) => j.uid === me.uid)) {
+      D.get(D.ref(db, `echados/${id}/${me.uid}`)).then((e) => {
+        if (!e.val() && !closed) D.set(myRef, player(me, bandoBefore || 'rojo', D)).catch(() => {});
+      }).catch(() => {});
+    }
   }));
   // chat: los últimos 50
   offs.push(D.onChildAdded(D.query(D.ref(db, `chat/${id}`), D.orderByChild('t'), D.limitToLast(50)), (s) => { const m = { id: s.key, ...s.val() }; chatLog.push(m); if (chatLog.length > 50) chatLog.shift(); emit('chat', m); }, (e) => console.warn('chat', e.message)));

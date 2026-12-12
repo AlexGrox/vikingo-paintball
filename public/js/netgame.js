@@ -67,6 +67,15 @@ export async function startNetGame({ session, room, done, getScene, dismissWelco
 
   const posRef = D.ref(db, `juego/${id}/pos/${me.uid}`);
   D.onDisconnect(posRef).remove().catch(() => {});
+  // al volver la conexión: de nuevo el «si me desconecto, borrá mi posición» y se manda enseguida dónde estás
+  let wasOff = false;
+  g.offs.push(D.onValue(D.ref(db, '.info/connected'), (s) => {
+    if (!s.val()) { wasOff = true; return; }
+    if (!wasOff) return;
+    wasOff = false;
+    D.onDisconnect(posRef).remove().catch(() => {});
+    g.lastSent = null;
+  }));
   const evRef = D.ref(db, `juego/${id}/ev`);
   const post = (ev) => D.set(D.push(evRef), { ...ev, t: D.serverTimestamp() }).catch((e) => console.warn('Aviso de la partida', e.message));
   g.post = post;
