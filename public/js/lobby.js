@@ -55,8 +55,13 @@ export function initLobby({ startGame } = {}) {
 export const refreshLobbyButton = () => { if (btn) btn.hidden = !!document.getElementById('team-btn')?.hidden || !!current?.playing; };
 
 /* ---------- vestíbulo ---------- */
-export function openLobby({ join = null } = {}) {
-  if (current?.dlg) return;
+export function openLobby({ join = null, resume = null } = {}) {
+  if (current?.dlg) {
+    if (current.dlg.box.isConnected || current.playing) return;
+    // la ventana se cerró por otro lado: se vuelve a abrir con la sala en la que estabas
+    resume = current.session;
+    current = null;
+  }
   const body = el('div.lobby');
   let stop = null;
   const dlg = modal({
@@ -67,10 +72,11 @@ export function openLobby({ join = null } = {}) {
     onClose: () => { stop && stop(); if (current?.session && !current.playing) leaveRoom(); current = current?.playing ? current : null; },
   });
   dlg.box.classList.add('lobby-modal');
-  current = { dlg, session: null };
+  current = { dlg, session: resume };
   trackEvent('amigos_vestibulo');
   const intro = el('p', {}, el('strong', {}, 'Para jugar con amigos necesitás tu cuenta'), ' (gratis): así cada uno juega con su alias, su soldado y suma puntos.');
   accountFlow(body, async () => {
+    if (resume) { roomView(resume); return; }
     if (join) { enterRoom(join.id, { hash: join.hash }); return; }
     showList();
   }, { intro });
@@ -294,27 +300,38 @@ export function openLobby({ join = null } = {}) {
       return { entro: [who, ' entró a la sala'], salio: [who, ' se fue'], echado: ['El admin sacó a ', who, ' de la sala'], admin: [who, ' pasó a ser admin de la sala'],
         privada: [who, ' hizo privada la sala'], publica: [who, ' hizo pública la sala'] }[m.tipo] || [''];
     };
-    session.on('room', draw);
-    session.on('chat', (m) => {
+    (session.viewOffs || []).forEach((f) => f()); // si la sala se vuelve a mostrar, los avisos viejos se sueltan
+    session.viewOffs = [];
+    const on = (ev, f) => session.viewOffs.push(session.on(ev, f));
+    on('room', draw);
+    on('chat', (m) => {
       chatList.append(el('li' + (m.tipo ? '.sys' : '') + (m.uid === me.uid && !m.tipo ? '.mine' : ''), {}, ...chatText(m)));
       while (chatList.children.length > 50) chatList.firstChild.remove();
       chatList.scrollTop = chatList.scrollHeight;
     });
-    session.on('gone', ({ motivo }) => {
+    on('gone', ({ motivo }) => {
       current.session = null;
       body.replaceChildren(el('p.voucher-err', {}, motivo === 'echado' ? 'El admin te sacó de la sala.' : 'La sala se cerró.'),
         el('button.btn', { type: 'button', onclick: () => showList() }, 'Ver las salas'));
     });
-    session.on('start', (r) => {
-      if (!onGameStart) return;
+    on('start', (r) => {
+      // cada partida se juega una sola vez: si saliste de ella, volver a ver la sala no te mete de nuevo
+      if (!onGameStart || session.playedRound === r.ronda) return;
+      session.playedRound = r.ronda;
       current.playing = true;
       refreshLobbyButton();
       dlg.box.parentElement.hidden = true; // la sala queda abierta detrás de la partida
       onGameStart(session, r, ({ leave = false } = {}) => {
         if (!current) return;
         current.playing = false;
-        dlg.box.parentElement.hidden = false;
         refreshLobbyButton();
+        if (!dlg.box.isConnected) {
+          // la ventana de la sala ya no está: se abre de nuevo (o, si te vas, se sale de la sala)
+          current.dlg = null;
+          if (leave) { leaveRoom(); current = null; openLobby(); } else { const s = session; current = null; openLobby({ resume: s }); }
+          return;
+        }
+        dlg.box.parentElement.hidden = false;
         if (leave) leaveRoom().then(() => showList());
       });
     });

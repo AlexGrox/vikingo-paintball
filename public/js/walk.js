@@ -50,7 +50,9 @@ export function initWalk({ scene, home, button, onStart }) {
   // y lo muestran begin() (al empezar a jugar) y end() (al terminar) desde el juego.
   button.hidden = true;
   button.replaceChildren(icon('compass', 20));
-  button.addEventListener('click', () => (walk.active ? walk.stop() : walk.start()));
+  // durante una partida, dejar de caminar es salir del juego: pregunta antes (antes la cámara se iba a la portada
+  // y la partida seguía corriendo de fondo, con la música y el reloj)
+  button.addEventListener('click', () => (walk.active ? (exitHandler ? requestExit() : walk.stop()) : walk.start()));
   walk.onChange = (on) => (on ? show() : hide());
 
   /* ---------- interfaz ---------- */
@@ -334,7 +336,8 @@ export function initWalk({ scene, home, button, onStart }) {
       // si la cámara todavía está en un viaje (celular lento) el recorrido se rechaza: se reintenta unos segundos
       const go = () => {
         if (mine !== beginToken || walk.active) return;
-        if (!walk.start() && ++tries < 12) setTimeout(go, 300);
+        // hasta 15 s: al volver de otra partida la cámara puede estar todavía viajando a la portada
+        if (!walk.start() && ++tries < 50) setTimeout(go, 300);
       };
       go();
     },

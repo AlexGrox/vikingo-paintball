@@ -318,7 +318,7 @@ async function openRoom(id, me, { fresh }) {
   const api = {
     id, me,
     room: () => room,
-    on(ev, cb) { handlers[ev].push(cb); if (ev === 'room' && room) cb(room); if (ev === 'chat') chatLog.forEach((m) => cb(m)); return () => { handlers[ev] = handlers[ev].filter((f) => f !== cb); }; },
+    on(ev, cb) { handlers[ev].push(cb); if (ev === 'room' && room) cb(room); if (ev === 'chat') chatLog.forEach((m) => cb(m)); if (ev === 'start' && room?.estado === 'juego') cb(room); /* entraste con la partida empezada */ return () => { handlers[ev] = handlers[ev].filter((f) => f !== cb); }; },
     say(texto) {
       const t = cleanText(texto).slice(0, 150);
       if (!t) return false;
