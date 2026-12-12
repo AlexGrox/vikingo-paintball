@@ -1199,3 +1199,29 @@ table.games-table td.num { text-align: right; font-variant-numeric: tabular-nums
   .chat-list { height: 90px; }
   .room-col { min-height: 70px; }
 }
+
+/* ---------- partida en línea («Jugar con amigos») ---------- */
+#net-countdown {
+  position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  background: rgba(10, 7, 4, 0.55); color: var(--text); text-align: center; /* tapa los clics: que nadie le tire a un cartel */
+  font-family: var(--font-ui); font-weight: 600; letter-spacing: .04em; text-shadow: 0 2px 10px rgba(0, 0, 0, .7);
+}
+#net-countdown .nc-side { font-size: 24px; margin: 0; }
+#net-countdown .nc-num { font-family: var(--font-display); font-size: clamp(90px, 22vw, 180px); line-height: 1; color: var(--accent); }
+#net-countdown .nc-help { font-size: 17px; margin: 0; color: var(--muted); }
+#team-hud .th-blue.yours, #team-hud .th-mine:not(:has(~ .yours)) { font-weight: 800; }
+.net-res-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 10px; }
+.net-res-side h4 { margin: 0 0 6px; font-family: var(--font-ui); letter-spacing: .06em; text-transform: uppercase; }
+.net-res-side.red h4 { color: #ff9a8a; }
+.net-res-side.blue h4 { color: #9cc4ff; }
+.net-res-side .num { text-align: center; }
+.net-res-side tr.me td { color: var(--accent); font-weight: 700; }
+@media (max-width: 640px) { .net-res-cols { grid-template-columns: 1fr; } }
+/* celular acostado: la tabla más compacta para que se vean los botones */
+@media (max-height: 520px) {
+  .net-res-cols { gap: 10px; margin-bottom: 4px; }
+  .net-res .games-table th, .net-res .games-table td { padding: 2px 6px; font-size: 14px; }
+  .net-res-side h4 { font-size: 14px; margin-bottom: 2px; }
+  .net-res .battle-save { margin: 4px 0; font-size: 14px; }
+  .net-res > .help { display: none; }
+}

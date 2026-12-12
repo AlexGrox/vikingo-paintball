@@ -18,6 +18,7 @@ import { IS_MOBILE } from './device.js';
 
 export const SIZES = [3, 6];
 export const WAITS = [2, 3, 5];
+export const GAME_MS = 300000; // la partida dura 5 minutos
 const BAD = ['puto', 'puta', 'mierda', 'pija', 'concha', 'verga', 'choto', 'forro', 'pelotud', 'boludo', 'trolo', 'maricon', 'mogolic', 'retrasad', 'nazi', 'hitler', 'porno', 'violad', 'hdp', 'ctm', 'fuck', 'shit', 'bitch', 'pussy', 'nigg'];
 
 /** Tapa las malas palabras con asteriscos (chat y nombres de sala) */
@@ -264,6 +265,10 @@ async function openRoom(id, me, { fresh }) {
       }
       return;
     }
+    // en juego: si se fue la compu que mueve las IA, las toma el admin
+    if (amAdmin && r.estado === 'juego' && r.iaHost && !r.jugadores.some((j) => j.uid === r.iaHost)) {
+      D.set(D.ref(db, `salas/${id}/iaHost`), me.uid).catch(() => {});
+    }
     if (!amAdmin || !prev) return;
     // avisos de los que se fueron (los echados ya tienen su aviso)
     for (const j of prev.jugadores) {
@@ -273,8 +278,10 @@ async function openRoom(id, me, { fresh }) {
 
   // reloj del admin: empieza cuando se acaba la espera (si hay al menos uno en cada bando)
   tick = setInterval(() => {
-    if (!room || closed || room.admin !== me.uid || room.estado !== 'espera') return;
-    if (serverNow() >= room.finEspera && canStart(room)) start();
+    if (!room || closed || room.admin !== me.uid) return;
+    if (room.estado === 'espera' && serverNow() >= room.finEspera && canStart(room)) start();
+    // una partida que quedó colgada (todos se fueron antes del final): vuelve a la espera
+    if (room.estado !== 'espera' && serverNow() > (room.empieza || 0) + GAME_MS + 20000) api.backToWaiting();
   }, 500);
 
   function cleanup() {
@@ -284,8 +291,11 @@ async function openRoom(id, me, { fresh }) {
   }
   async function start() {
     if (!room || room.estado !== 'espera') return;
-    const upd = { estado: 'juego', empieza: Math.round(serverNow() + 4000), ronda: (room.ronda || 0) + 1, iaHost: me.uid, marcador: { rojo: 0, azul: 0 } };
-    await D.update(D.ref(db, `salas/${id}`), upd).catch((e) => console.warn('No se pudo empezar', e));
+    const S = `salas/${id}/`;
+    // la partida anterior (posiciones y avisos) se borra al empezar la nueva
+    const upd = { [`juego/${id}`]: null, [S + 'estado']: 'juego', [S + 'empieza']: Math.round(serverNow() + 4000), [S + 'ronda']: (room.ronda || 0) + 1,
+      [S + 'iaHost']: me.uid, [S + 'marcador']: { rojo: 0, azul: 0 } };
+    await D.update(D.ref(db), upd).catch((e) => console.warn('No se pudo empezar', e));
   }
 
   if (fresh) post({ tipo: 'entro', quien: me.alias });
@@ -333,9 +343,12 @@ async function openRoom(id, me, { fresh }) {
     startNow: () => (room && room.admin === me.uid && canStart(room) ? start() : null),
     /** Revancha: vuelve a la sala de espera con una nueva espera */
     async backToWaiting() {
-      if (!room || room.admin !== me.uid) return;
+      if (!room || room.admin !== me.uid || room.estado === 'espera') return;
       await D.update(D.ref(db, `salas/${id}`), { estado: 'espera', finEspera: Math.round(serverNow() + room.espera * 60000) });
     },
+    /** El admin: marcador en vivo (para el vestíbulo) y el ID de la partida en la planilla */
+    setScore: (rojo, azul) => (room?.admin === me.uid ? D.update(D.ref(db, `salas/${id}/marcador`), { rojo, azul }).catch(() => {}) : null),
+    setRecordId: (rid) => (room?.admin === me.uid ? D.set(D.ref(db, `salas/${id}/registroId`), rid).catch(() => {}) : null),
     async inviteLink() {
       const u = new URL(location.origin + '/');
       u.searchParams.set('sala', id);

@@ -310,7 +310,13 @@ export function openLobby({ join = null } = {}) {
       current.playing = true;
       refreshLobbyButton();
       dlg.box.parentElement.hidden = true; // la sala queda abierta detrás de la partida
-      onGameStart(session, r, () => { current.playing = false; dlg.box.parentElement.hidden = false; refreshLobbyButton(); });
+      onGameStart(session, r, ({ leave = false } = {}) => {
+        if (!current) return;
+        current.playing = false;
+        dlg.box.parentElement.hidden = false;
+        refreshLobbyButton();
+        if (leave) leaveRoom().then(() => showList());
+      });
     });
   }
 }

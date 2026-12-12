@@ -2341,7 +2341,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
      computadora (squad.js) ----- */
   // active: hay partida; playerOut: te eliminaron (no disparás hasta volver a tu bandera); safe: segundos sin que te
   // puedan pegar al volver; outT: segundos eliminado (sin caminar por el campo, volvés solo a los 8 s)
-  const team = { active: false, playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false, locked: true, atShop: false };
+  const team = { active: false, playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false, locked: true, atShop: false, side: 'red' };
+  let walkSpawn = null; // en línea, del equipo azul: salís de tu bandera, del otro lado del campo
   // dónde se recarga: solo parado frente al mostrador del puesto de la Tienda, bajo el toldo (en coordenadas del puesto:
   // a lo ancho del mostrador y hasta SHOP_REACH m por delante de él; atrás y a los costados no)
   const SHOP = (() => {
@@ -2376,22 +2377,25 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     shadows: QUALITY.mobile ? 'body' : true, // en el celular, sombra liviana (solo el cuerpo)
     onSolidHit: (hit, dir, color) => paintHit(hit, dir, color, false),
     onBurst: (point, normal, color) => burst(point, normal, color),
-    onPlayerHit: (x, y, color) => {
-      if (team.playerOut || team.safe > 0 || playerInZone()) return;
-      team.playerOut = true;
-      team.outT = 0;
-      squad.showBeacon(true);
-      screenSplat(x, y, color);
-      screenSplat(Math.min(0.85, x + 0.12), Math.max(0.2, y - 0.1), color);
-      playSplat(1);
-      teamApi.onEvent?.('player-out');
-    },
-    onOut: (who, by) => teamApi.onEvent?.('out', { team: who, by }),
-    onBack: (who) => teamApi.onEvent?.('back', { team: who }),
+    onPlayerHit: (x, y, color, unit) => { if (playerHit(x, y, color)) teamApi.onEvent?.('player-out', { unit }); },
+    onOut: (who, by, unit, shooter) => teamApi.onEvent?.('out', { team: who, by, unit, shooter }),
+    onBack: (who, unit) => teamApi.onEvent?.('back', { team: who, unit }),
+    onFire: (unit, from, dir, color) => teamApi.onAIFire?.(unit, from, dir, color), // en línea: la anfitriona transmite los tiros de las IA
     covers: drumSpots,
     playerBody, // dónde está tu cuerpo (en la vista de atrás la cámara no está donde estás vos)
     sizes: { blue: TEAM_SIZE, red: TEAM_SIZE - 1 }, // en el rojo, vos sos uno
   });
+  /** Te pegaron: quedás eliminado (salvo recién vuelto, en tu zona de baja o ya eliminado). Devuelve si contó */
+  function playerHit(x, y, color) {
+    if (!team.active || team.playerOut || team.safe > 0 || playerInZone()) return false;
+    team.playerOut = true;
+    team.outT = 0;
+    squad.showBeacon(true);
+    screenSplat(x, y, color);
+    screenSplat(Math.min(0.85, x + 0.12), Math.max(0.2, y - 0.1), color);
+    playSplat(1);
+    return true;
+  }
   /** Volviste a tu bandera: recuperás la vida */
   function playerBack() {
     team.playerOut = false;
@@ -2401,7 +2405,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   }
   /** ¿Estás dentro del círculo de tu bandera (zona de baja)? Ahí no podés disparar ni te pueden eliminar */
   function playerInZone() {
-    return team.active && WALK.active && inBaseZone('red', WALK.x, WALK.z);
+    return team.active && WALK.active && inBaseZone(team.side, WALK.x, WALK.z);
   }
   Object.defineProperty(teamApi, 'playerOut', { get: () => team.playerOut }); // (Object.assign copiaría el valor, no el getter)
   Object.defineProperty(teamApi, 'inZone', { get: () => !team.playerOut && playerInZone() });
@@ -3312,7 +3316,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   function resolveWalk(x, z) {
     const d = Math.hypot(x / 1.3, z + 16);
     if (d > WALK_LIMIT) { const k = WALK_LIMIT / d; x *= k; z = -16 + (z + 16) * k; }
-    const others = squad.bodies(); // los jugadores de la computadora tampoco se atraviesan
+    const others = squad.bodies(); // los jugadores de la computadora tampoco se atraviesan (ni los de verdad, en línea)
+    if (teamApi.net) others.push(...teamApi.net.bodies());
     for (let it = 0; it < 2; it++) {
       for (const c of others.length ? colliders.concat(others) : colliders) {
         const dx = x - c.x, dz = z - c.z, rr = c.r + PLAYER_R;
@@ -3375,15 +3380,16 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     if (WALK.active) return true;
     if (mode !== 'home' || tween || navigating) return false;
     WALK.active = true;
-    WALK.x = HOME_POS.x;
-    WALK.z = HOME_POS.z;
-    WALK.yaw = WALK.vx = WALK.vz = WALK.speed = 0;
+    WALK.x = walkSpawn ? walkSpawn.x : HOME_POS.x;
+    WALK.z = walkSpawn ? walkSpawn.z : HOME_POS.z;
+    WALK.vx = WALK.vz = WALK.speed = 0;
+    WALK.yaw = walkSpawn ? walkSpawn.yaw : 0;
     WALK.pitch = HOME_PITCH;
     VIEW.crouch = VIEW.crouchHold = false;
     VIEW.crouchK = 0;
     JUMP.t = -1;
     JUMP.y = JUMP.dip = JUMP.w = 0;
-    me.heading = Math.PI;
+    me.heading = WALK.yaw + Math.PI;
     if (VIEW.mode === 'tp') loadMe();
     pointer.set(0, 0);
     pointerActive = true;
@@ -3515,7 +3521,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const link = team.active ? null : ud.link || null;
     crosshair.classList.toggle('target', !!(ud.section || link));
     // y se pone roja sobre el soldado (si no hay nada delante de él)
-    const rHit = runner.hitTest(raycaster) || squad.hitTest(raycaster);
+    const rHit = runner.hitTest(raycaster) || squad.hitTest(raycaster) || teamApi.net?.hitTest(raycaster);
     crosshair.classList.toggle('enemy', !!rHit && (!hit || rHit.distance < hit.distance));
     setLinkTip(link);
     pointerDirty = false;
@@ -3582,6 +3588,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     scene.add(mesh);
     const dist = start.distanceTo(end);
     balls.push({ mesh, start, end, t: 0, dur: Math.max(0.06, dist / BALL_SPEED), arc: Math.min(0.35, dist * 0.018), hit: !!hit, color, aimFrom, aimAt: aimFrom.clone() });
+    teamApi.net?.onShot(start, end, color);
 
     // retroceso + soplo de aire
     gunRecoil.userData.kick = 1;
@@ -3611,7 +3618,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     ball.mesh.material.dispose();
     burst(h.point, camera.position.clone().sub(h.point).normalize(), ball.color);
     playSplat(1);
-    if (squad.markHit(h.unit, camera.position)) teamApi.onEvent?.('out', { team: 'blue', by: 'red', byPlayer: true });
+    if (squad.markHit(h.unit, camera.position)) teamApi.onEvent?.('out', { team: h.unit.team, by: team.side, byPlayer: true, unit: h.unit });
   }
 
   function impact(ball) {
@@ -3850,7 +3857,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       if (team.playerOut) {
         team.outT += dt;
         // recuperás la vida al llegar caminando a tu bandera (o sola a los 8 s si no estás recorriendo el campo)
-        if (WALK.active ? Math.hypot(WALK.x - BASES.red.x, WALK.z - BASES.red.z) < BASE_REACH : team.outT > 8) playerBack();
+        const flag = BASES[team.side];
+        if (WALK.active ? Math.hypot(WALK.x - flag.x, WALK.z - flag.z) < BASE_REACH : team.outT > 8) playerBack();
       }
       // frente al mostrador de la Tienda las bolitas se recargan solas (de a poco: se ve subir el termómetro)
       const atShop = WALK.active && !team.playerOut && SHOP.has(WALK.x, WALK.z);
@@ -3904,16 +3912,26 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       b.t = Math.min(1, b.t + dt / b.dur);
       // ¿el soldado se cruzó en la línea de tiro? (tramo recorrido en este cuadro, sobre la línea de la mira)
       tmpV.lerpVectors(b.aimFrom, b.end, b.t);
-      const rHit = runner.segmentHit(b.aimAt, tmpV);
+      const rHit = b.remote ? null : runner.segmentHit(b.aimAt, tmpV);
       if (rHit) {
         balls.splice(i, 1);
         hitRunner(b, rHit.point);
         continue;
       }
-      const sHit = squad.segmentHit(b.aimAt, tmpV);
+      const sHit = b.remote ? null : squad.segmentHit(b.aimAt, tmpV);
       if (sHit) {
         balls.splice(i, 1);
         hitSquad(b, sHit);
+        continue;
+      }
+      const nHit = b.remote || !teamApi.net ? null : teamApi.net.segmentHit(b.aimAt, tmpV);
+      if (nHit) {
+        balls.splice(i, 1);
+        scene.remove(b.mesh);
+        b.mesh.material.dispose();
+        burst(nHit.point, camera.position.clone().sub(nHit.point).normalize(), b.color);
+        playSplat(1);
+        teamApi.net.onHit(nHit);
         continue;
       }
       if (b.t >= 1) {
@@ -4047,22 +4065,57 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     },
     /** Recorrer el campo a pie (ver «modo caminar» arriba) */
     walk: walkApi,
+    /** Para el juego en línea (netgame.js): la escena 3D, la cámara y la altura del terreno */
+    world: { scene, camera, groundHeight: terrainHeight, mobile: !!QUALITY.mobile },
     /** Juego en equipo: arranca y termina a los jugadores de la computadora; onEvent avisa las bajas */
     team: Object.assign(teamApi, {
-      async start() {
-        Object.assign(team, { playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false, locked: true, atShop: false });
+      /** side: tu equipo ('red' o 'blue', en línea); ai: cuántos de la computadora juegan de cada equipo ({ red, blue }) */
+      async start({ side = 'red', ai = null, slot = 0 } = {}) {
+        Object.assign(team, { playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false, locked: true, atShop: false, side });
+        // del lado azul salís delante de su bandera, mirando hacia el campo (como del rojo, pero del otro lado);
+        // en línea, cada uno del mismo equipo sale a un costado del anterior (slot: su número en el equipo)
+        const off = [0, -2.2, 2.2, -4.4, 4.4, 6.6][slot] || 0;
+        walkSpawn = side === 'blue' ? { x: BASES.blue.x + off, z: BASES.blue.z + (BASES.red.z - HOME_POS.z), yaw: Math.PI }
+          : off ? { x: HOME_POS.x + off, z: HOME_POS.z, yaw: 0 } : null;
         runner.setEnabled(false);
-        await squad.start();
+        await squad.start({ team: side, use: ai });
         team.active = true;
         links.setQuiet(true); // las placas de redes no invitan a dispararles
         setLinkTip(null);
       },
       stop() {
         squad.stop();
-        Object.assign(team, { active: false, playerOut: false, safe: 0, paused: false });
+        Object.assign(team, { active: false, playerOut: false, safe: 0, paused: false, side: 'red' });
+        walkSpawn = null;
         links.setQuiet(false);
         runner.setEnabled(true);
       },
+      /** En línea: la bolita de otro jugador (solo se ve: a quién le pega lo decide el que tiró) */
+      remoteShot(start, end, color) {
+        const from = new THREE.Vector3().fromArray(start), to = new THREE.Vector3().fromArray(end);
+        const c = new THREE.Color(color);
+        const mesh = new THREE.Mesh(ballGeo, new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.25 }));
+        mesh.position.copy(from);
+        scene.add(mesh);
+        const dist = from.distanceTo(to);
+        // ¿termina en el escenario? (para la mancha de pintura al llegar)
+        raycaster.set(from, tmpV.copy(to).sub(from).normalize());
+        raycaster.far = dist + 0.7;
+        const hit = raycaster.intersectObjects(solids, false)[0];
+        raycaster.far = Infinity;
+        balls.push({ mesh, start: from, end: hit ? hit.point.clone() : to, t: 0, dur: Math.max(0.06, dist / BALL_SPEED), arc: Math.min(0.35, dist * 0.018), hit: !!hit, color: c, aimFrom: from.clone(), aimAt: from.clone(), remote: true });
+        playShot(Math.max(0.08, Math.min(0.7, 9 / (camera.position.distanceTo(from) + 4))));
+      },
+      /** En línea: otro jugador avisa que te pegó. Devuelve si contó (no, si ya estabas eliminado, recién vuelto o en tu zona) */
+      netHit(color) {
+        return playerHit(0.5 + (Math.random() - 0.5) * 0.3, 0.5 + (Math.random() - 0.5) * 0.2, color);
+      },
+      /** En línea: lo que se transmite de vos (10 veces por segundo) */
+      myState() {
+        return { x: WALK.x, z: WALK.z, yaw: WALK.yaw, pitch: WALK.pitch, crouch: VIEW.crouch, out: team.playerOut, jump: JUMP.y, speed: WALK.speed, vx: WALK.vx, vz: WALK.vz, walking: WALK.active };
+      },
+      /** En línea: las IA (la anfitriona las mueve) */
+      squad,
       /** Pausa: los jugadores de la computadora se quedan quietos y no tiran */
       setPaused(on) {
         team.paused = !!on;
@@ -4071,8 +4124,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
           de hacia donde mirás (0 = adelante, positivo = a la derecha) */
       flagHint() {
         const p = WALK.active ? { x: WALK.x, z: WALK.z } : camera.position;
-        const v = tmpV.set(BASES.red.x - p.x, 0, BASES.red.z - p.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
-        return { dist: Math.hypot(BASES.red.x - p.x, BASES.red.z - p.z), angle: Math.atan2(v.x, -v.z) };
+        const f = BASES[team.side];
+        const v = tmpV.set(f.x - p.x, 0, f.z - p.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
+        return { dist: Math.hypot(f.x - p.x, f.z - p.z), angle: Math.atan2(v.x, -v.z) };
       },
       /** Ídem hacia el mostrador de la Tienda, donde se recargan las bolitas (dist: metros hasta poder recargar) */
       shopHint() {

@@ -69,6 +69,7 @@ export function initTeam({ getScene, onStart, onEnd, onResume, navigate }) {
 function refresh() {
   if (btn) btn.hidden = !scene()?.team || !!game;
 }
+export { refresh as refreshTeamButton };
 
 /** Cuenta de Google en el cartel de inicio: al entrar por primera vez se abre el editor del soldado */
 function introAccount() {
@@ -142,11 +143,67 @@ async function startGame() {
   floatMessage('¡A jugar!');
 }
 
-/** Flecha según hacia dónde queda tu bandera respecto de hacia donde mirás */
-/** Botón «Salir»: pausa la partida y pregunta antes de terminarla */
+/* ---------- partida en línea (netgame.js) ----------
+   La misma pantalla (reloj, marcador, bolitas y avisos) con tu bando, el reloj del servidor y el marcador de la sala.
+   La partida en línea no se pausa; las bajas y el resultado los maneja netgame.js. */
+/** side: 'red' | 'blue'; ai: IA de cada equipo que mueve esta compu ({ red, blue }) o null; endAt: fin (performance.now);
+ *  hooks: { onEvent(tipo, datos), onExit(), onFinish() } */
+export async function startOnlineGame({ side, ai = null, slot = 0, endAt, hooks }) {
+  const s = scene();
+  if (!s?.team || game) return false;
+  await s.team.start({ side, ai, slot });
+  const now = performance.now();
+  game = { online: { side, ...hooks }, startedAt: now, endAt, timer: setInterval(tick, 250), over: false, score: { red: 0, blue: 0 }, mine: 0, deaths: 0, out: false, pausedAt: 0, pausedTotal: 0 };
+  s.team.onEvent = onEvent;
+  s.setNavLocked(true);
+  onStartCb && onStartCb();
+  refresh();
+  hud.hidden = false;
+  ammo.root.hidden = false;
+  drawAmmo(s.team.ammo ?? 100);
+  tick();
+  floatMessage('¡A jugar!');
+  return true;
+}
+/** El marcador de la sala (lo calcula netgame.js con las bajas de todos) */
+export function setOnlineScore({ red, blue, mine, deaths }) {
+  if (!game?.online) return;
+  Object.assign(game.score, { red, blue });
+  game.mine = mine;
+  game.deaths = deaths;
+  tick();
+}
+/** Termina la partida en línea desde afuera (la sala se cerró, o te fuiste) */
+export function endOnlineGame() {
+  if (!game?.online) return;
+  clearInterval(game.timer);
+  end();
+}
+
+/** Botón «Salir»: pausa la partida y pregunta antes de terminarla (en línea no se pausa: los demás siguen) */
 function exitDialog() {
   const s = scene();
   if (!game || game.over || game.pausedAt) return;
+  if (game.online) {
+    const g = game;
+    let leaving = false;
+    modal({
+      title: '¿Salir de la partida?',
+      body: el('p.help', {}, 'Tus compañeros siguen jugando sin vos y esta partida no te suma puntos.'),
+      actions: [
+        { label: 'Seguir jugando', variant: 'ghost', onClick: (cl) => cl() },
+        { label: 'Salir', onClick: (cl) => { leaving = true; cl(); } },
+      ],
+      onClose: () => {
+        if (!leaving) { onResumeCb && onResumeCb(); return; }
+        if (game !== g) return;
+        clearInterval(g.timer);
+        end();
+        g.online.onExit?.();
+      },
+    });
+    return;
+  }
   game.pausedAt = performance.now();
   s.team.setPaused(true);
   let leaving = false;
@@ -238,15 +295,17 @@ function tick() {
   if (!game) return;
   const left = game.over ? game.leftAtEnd : Math.max(0, game.endAt - (game.pausedAt || performance.now()));
   const s = Math.ceil(left / 1000);
+  const blueMine = game.online?.side === 'blue';
   stats.replaceChildren(
     el('span.vh-time' + (s <= 10 && !game.over ? '.urgent' : ''), {}, `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`),
-    el('span.th-mine', { title: 'Bajas de tu equipo' }, `🔴 ${game.score.red}`),
-    el('span.th-blue', { title: 'Bajas del equipo azul' }, `🔵 ${game.score.blue}`)
+    el('span.th-mine', { title: blueMine ? 'Bajas del equipo rojo' : 'Bajas de tu equipo' }, `🔴 ${game.score.red}`),
+    el('span.th-blue' + (blueMine ? '.yours' : ''), { title: blueMine ? 'Bajas de tu equipo' : 'Bajas del equipo azul' }, `🔵 ${game.score.blue}`)
   );
   exitBtn.hidden = game.over;
   // eliminado: hacia dónde y a cuántos metros está tu bandera; en el círculo de tu bandera: zona de baja;
   // sin bolitas: hacia dónde queda la Tienda; recargando: aviso; en el mostrador con muchas: cuándo se puede
   const t = scene().team;
+  const flagName = game.online?.side === 'blue' ? 'azul' : 'roja';
   const zone = !game.out && t.inZone;
   const refill = !game.out && !zone && t.refilling;
   const wait = !game.out && !zone && !refill && t.refillWait;
@@ -263,7 +322,7 @@ function tick() {
     const h = scene().team.flagHint();
     status.replaceChildren(
       el('strong', {}, 'Estás eliminado'),
-      ` · volvé a tu bandera roja ${arrowFor(h.angle)} ${Math.max(0, Math.round(h.dist - 2))} m`
+      ` · volvé a tu bandera ${flagName} ${arrowFor(h.angle)} ${Math.max(0, Math.round(h.dist - 2))} m`
     );
   } else if (!status.hidden) {
     status.replaceChildren(el('strong', {}, 'Zona de baja'), ' · acá no podés disparar ni te pueden eliminar');
@@ -274,6 +333,7 @@ function tick() {
 /** Bajas y vueltas que avisa la escena */
 function onEvent(type, data = {}) {
   if (!game || game.over) return;
+  if (game.online) return onlineEvent(type, data);
   if (type === 'out') {
     game.score[data.by]++;
     if (data.team === 'blue') {
@@ -308,12 +368,40 @@ function onEvent(type, data = {}) {
   tick();
 }
 
+/** En línea: la escena avisa lo tuyo (las bajas las cuenta netgame.js con lo que avisan todos) */
+function onlineEvent(type, data) {
+  if (type === 'player-out') {
+    game.out = true;
+    floatMessage(`¡Te dieron! Volvé a tu bandera`);
+  } else if (type === 'player-back') {
+    game.out = false;
+    floatMessage('¡Recuperaste la vida!');
+  } else if (type === 'ammo') {
+    drawAmmo(data.left);
+  } else if (type === 'ammo-empty') {
+    const now = performance.now();
+    if (now - emptyMsgAt > 2500) { emptyMsgAt = now; floatMessage('¡Sin bolitas! Recargá en la Tienda'); }
+  } else if (type === 'refill-open') {
+    floatMessage(`¡Te quedan ${scene().team.ammoLow}! Ya podés recargar en la Tienda`);
+  } else if (type === 'reloaded') {
+    drawAmmo(scene().team.ammo);
+    floatMessage('¡Recargaste 100 bolitas!');
+  }
+  game.online.onEvent?.(type, data);
+  if (type !== 'ammo') tick();
+}
+
 function finish() {
   const g = game;
   g.leftAtEnd = 0;
   g.over = true;
   clearInterval(g.timer);
   tick();
+  if (g.online) {
+    // se ve el final en el campo y después el cartel (netgame.js)
+    setTimeout(() => { if (game === g) end(); g.online.onFinish?.(); }, 2600);
+    return;
+  }
   const { red, blue } = g.score;
   const result = red > blue ? 'ganado' : red < blue ? 'perdido' : 'empate';
   trackEvent('equipo_' + result, { bajas_equipo: red, bajas_azul: blue, bajas_propias: g.mine });
@@ -355,7 +443,7 @@ function resultDialog(result, score, mine, saved) {
     if (!r) { if (acc) save.textContent = 'Esta batalla no se pudo guardar.'; return; }
     const t = r.total || {};
     save.replaceChildren(
-      'Sumaste ', el('strong', {}, `${n(r.puntos)} puntos`), r.porMinutos ? ` (${n(r.porMinutos)} por los minutos jugados)` : '', '. ',
+      'Sumaste ', el('strong', {}, `${n(r.puntos)} puntos`), r.porMinutos && r.puntos >= r.porMinutos ? ` (${n(r.porMinutos)} por los minutos jugados)` : '', '. ',
       t.record ? el('strong', {}, '¡Nuevo récord! ') : '',
       `Llevás ${n(t.batallas)} ${t.batallas === 1 ? 'batalla' : 'batallas'} (${n(t.ganadas)} ganadas) y ${n(t.puntos)} puntos en total.`
     );

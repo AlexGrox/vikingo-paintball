@@ -84,7 +84,7 @@ const ZONE = { blue: [-29.5, -6], red: [-21, 3] };
 // dónde arranca cada uno: primero los del rombo (un compañero y dos azules), después los que hacen el circuito
 const START = {
   blue: [[-2.4, -29.6], [2.4, -29.6], [-4.6, -28.4], [4.6, -28.4], [-6.6, -27.2], [6.6, -27.2]],
-  red: [[1.8, 2.2], [-1.8, 2.2], [3.8, 1.2], [-3.8, 1.2], [5.8, 0.2]],
+  red: [[1.8, 2.2], [-1.8, 2.2], [3.8, 1.2], [-3.8, 1.2], [5.8, 0.2], [-5.8, 0.2]],
 };
 const ROMBO = { blue: 2, red: 1 }; // cuántos de cada equipo juegan dentro del rombo; el resto, el circuito
 // circuito de cada equipo (vuelta cerrada): sale por la izquierda, pasa por atrás de la cabaña, cruza el medio por
@@ -103,7 +103,7 @@ const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * M
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
 /** Flecha que flota sobre la cabeza: azul sobre los del equipo azul, roja sobre tu compañero (equipo rojo) */
-function makeArrow(color, edgeColor) {
+export function makeArrow(color, edgeColor) {
   const arrow = new THREE.Group();
   const mat = new THREE.MeshBasicMaterial({ color, fog: false, toneMapped: false });
   const edge = new THREE.MeshBasicMaterial({ color: edgeColor, fog: false, toneMapped: false, side: THREE.BackSide });
@@ -133,11 +133,12 @@ function buildCourse(groundHeight) {
   }
   const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 14, 20, 1, true),
     new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, fog: false }));
-  beacon.position.set(BASES.red.x, groundHeight(BASES.red.x, BASES.red.z) + 7, BASES.red.z);
+  const place = (team) => beacon.position.set(BASES[team].x, groundHeight(BASES[team].x, BASES[team].z) + 7, BASES[team].z);
+  place('red');
   beacon.visible = false;
   g.add(beacon);
   g.visible = false;
-  return { group: g, beacon };
+  return { group: g, beacon, place };
 }
 
 /**
@@ -157,12 +158,16 @@ function buildCourse(groundHeight) {
  * @param {() => {a:THREE.Vector3, b:THREE.Vector3, r:number, aim:THREE.Vector3}} [o.playerBody]  tu cuerpo: segmento a-b de
  *   radio r (los impactos) y el punto al que apuntan; sin esto, una esfera un poco debajo de la cámara
  */
-export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack, covers = [], playerBody = null, sizes = { blue: 2, red: 1 } }) {
+export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack, onFire, covers = [], playerBody = null, sizes = { blue: 2, red: 1 } }) {
   const nBlue = Math.min(sizes.blue, START.blue.length), nRed = Math.min(sizes.red, START.red.length);
   const units = [];
   let loading = null;
   let active = false;
   let time = 0;
+  let playerTeam = 'red'; // tu equipo (en línea podés estar en el azul)
+  let playing = units; // los que juegan esta partida (en línea, solo las IA de la sala)
+  // en línea: los otros jugadores de verdad (blancos y cuerpos) y a quién le pegaron las IA
+  let remotes = null; // { list(): [{ id, team, a, b, r, aim, alive }], onHit(id, by, point) }
   const balls = [];
   const ballGeo = new THREE.SphereGeometry(0.045, 8, 6);
   const ray = new THREE.Raycaster();
@@ -189,23 +194,35 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     ]).then((list) => {
       list.forEach((s, i) => {
         const team = i < nBlue ? 'blue' : 'red';
-        const k = team === 'blue' ? i : i - nBlue; // número dentro de su equipo
-        const holder = new THREE.Group();
-        holder.name = team === 'blue' ? 'azul' : 'companero';
-        holder.add(s.root);
-        holder.scale.setScalar(SIZE);
-        holder.visible = false;
-        scene.add(holder);
-        // flecha del color de su equipo: azul sobre los enemigos, roja sobre tu compañero
-        const arrow = team === 'blue' ? makeArrow(0x2f7bff, 0x0a2a66) : makeArrow(0xff3b2f, 0x5a0d08);
-        scene.add(arrow);
-        // los que se suman hacen el circuito: uno en cada sentido, y los siguientes arrancan más adelante en la vuelta
-        const n = k - ROMBO[team];
-        const route = n >= 0 ? (n % 2 ? [...CIRCUIT[team]].reverse() : CIRCUIT[team]) : null;
-        units.push({ team, s, holder, arrow, home: START[team][k], route, route0: route, wp0: route ? Math.floor(n / 2) * 4 % route.length : 0, free: !!route });
+        addUnit(team, team === 'blue' ? i : i - nBlue, s); // número dentro de su equipo
       });
     });
     return loading;
+  }
+
+  /** Carga más jugadores si una partida en línea pide más IA de un equipo que las que hay */
+  async function grow(use) {
+    await load();
+    const more = [];
+    for (const team of ['blue', 'red']) {
+      const have = units.filter((u) => u.team === team).length;
+      for (let k = have; k < Math.min(use[team] || 0, START[team].length); k++) more.push([team, k]);
+    }
+    const list = await Promise.all(more.map(([team]) => loadSoldier({ shadows, ally: team === 'red' })));
+    list.forEach((s, i) => addUnit(more[i][0], more[i][1], s));
+  }
+  function addUnit(team, k, s) {
+    const holder = new THREE.Group();
+    holder.name = team === 'blue' ? 'azul' : 'companero';
+    holder.add(s.root);
+    holder.scale.setScalar(SIZE);
+    holder.visible = false;
+    scene.add(holder);
+    const arrow = team === 'blue' ? makeArrow(0x2f7bff, 0x0a2a66) : makeArrow(0xff3b2f, 0x5a0d08);
+    scene.add(arrow);
+    const n = k - ROMBO[team];
+    const route = n >= 0 ? (n % 2 ? [...CIRCUIT[team]].reverse() : CIRCUIT[team]) : null;
+    units.push({ id: `${team}_${k}`, k, team, s, holder, arrow, home: START[team][k], route, route0: route, wp0: route ? Math.floor(n / 2) * 4 % route.length : 0, free: !!route });
   }
 
   /* ---------------- recorrido ---------------- */
@@ -255,7 +272,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       const d = Math.hypot(x - u.x, z - u.z);
       if (d < 2 || d > 16 || z < z0 || z > z1 || !inDiamond(x, z, 0.6) || inBaseZone(u.team, x, z, 0.8)) continue;
       if (blocked(x, z, 0.35)) continue; // el lugar quedaría pegado a otro obstáculo (la otra tarima de una «L»)
-      if (units.some((o) => o !== u && o.alive && Math.hypot((o.goal || o).x - x, (o.goal || o).z - z) < 2.5)) continue; // ocupado
+      if (playing.some((o) => o !== u && o.alive && Math.hypot((o.goal || o).x - x, (o.goal || o).z - z) < 2.5)) continue; // ocupado
       if (!pathClear(u.x, u.z, x, z)) continue;
       options.push({ x, z, cover: c, face: Math.atan2(-dx, -dz) }); // face: de cara al tacho (hacia el otro equipo)
     }
@@ -276,7 +293,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       const d = Math.hypot(x - u.x, z - u.z);
       if (d < 3 || d > 14 || !pathClear(u.x, u.z, x, z)) continue;
       const cover = colliders.some((c) => Math.hypot(c.x - x, c.z - z) - c.r < 1.8) ? 2 : 0;
-      const crowd = units.some((o) => o !== u && o.alive && o.team === u.team && Math.hypot((o.goal || o).x - x, (o.goal || o).z - z) < 5) ? 3 : 0;
+      const crowd = playing.some((o) => o !== u && o.alive && o.team === u.team && Math.hypot((o.goal || o).x - x, (o.goal || o).z - z) < 5) ? 3 : 0;
       const score = cover - crowd + Math.random() * 1.5;
       if (score > bestScore) { bestScore = score; best = { x, z }; }
     }
@@ -316,8 +333,9 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       u.z = z + (oz / dd) * rr;
       if (still && (-ox * fx - oz * fz) / dd > 0.4) bump = o; // el otro le queda adelante
     };
-    for (const o of units) if (o !== u && o.holder.visible) push(o, o.x, o.z, !o.moving || o.hideT > 0 || o.standT > 0);
+    for (const o of playing) if (o !== u && o.holder.visible) push(o, o.x, o.z, !o.moving || o.hideT > 0 || o.standT > 0);
     if (you.on) push(you, you.x, you.z, false);
+    if (remotes) for (const r of remotes.list()) push(r, r.a.x, r.a.z, false);
     return bump;
   }
   /** Chocó de frente con alguien quieto: en el circuito se da vuelta y vuelve por donde venía; en el rombo, busca otro lugar */
@@ -369,8 +387,9 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   /** Blancos posibles para u: { point, unit? } (el jugador no tiene unit) */
   function targetsOf(u, playerOn) {
     const list = [];
-    for (const o of units) if (o.alive && o.team !== u.team && !inBaseZone(o.team, o.x, o.z)) list.push({ unit: o, point: chest(o, new THREE.Vector3()) });
-    if (u.team === 'blue' && playerOn) list.push({ unit: null, point: player().aim.clone() });
+    for (const o of playing) if (o.alive && o.team !== u.team && !inBaseZone(o.team, o.x, o.z)) list.push({ unit: o, point: chest(o, new THREE.Vector3()) });
+    if (u.team !== playerTeam && playerOn) list.push({ unit: null, point: player().aim.clone() });
+    if (remotes) for (const r of remotes.list()) if (r.alive && r.team !== u.team && !inBaseZone(r.team, r.a.x, r.a.z)) list.push({ unit: null, remote: r, point: r.aim.clone() });
     return list;
   }
   function think(u, playerOn) {
@@ -386,7 +405,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       best = t;
       bestD = d;
     }
-    if (best && u.target && best.unit === u.target.unit) u.seen += 0.25;
+    if (best && u.target && best.unit === u.target.unit && best.remote?.id === u.target.remote?.id) u.seen += 0.25;
     else u.seen = 0;
     u.target = best;
   }
@@ -402,7 +421,8 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     const mesh = new THREE.Mesh(ballGeo, new THREE.MeshBasicMaterial({ color }));
     mesh.position.copy(from);
     scene.add(mesh);
-    balls.push({ mesh, pos: from, dir, left: RANGE + 15, team: u.team, color });
+    balls.push({ mesh, pos: from, dir, left: RANGE + 15, team: u.team, color, unit: u });
+    onFire?.(u, from, dir, color);
     shots[u.team]++;
     const near = camera.position.distanceTo(from);
     playShot(Math.max(0.08, Math.min(0.7, 9 / (near + 4))));
@@ -420,12 +440,20 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       const next = v2.copy(b.pos).addScaledVector(b.dir, step);
       // lo primero que toca en este tramo: un jugador del otro equipo, vos o el escenario
       let hit = null;
-      for (const o of units) {
+      for (const o of playing) {
         if (!o.alive || o.team === b.team) continue;
         const h = segmentHitUnit(o, b.pos, next);
         if (h && (!hit || h.distance < hit.distance)) hit = { ...h, unit: o };
       }
-      if (b.team === 'blue' && playerOn) {
+      if (remotes) {
+        for (const r of remotes.list()) {
+          if (!r.alive || r.team === b.team) continue;
+          const d = lineRay.set(b.pos, b.dir).distanceSqToSegment(r.a, r.b, pRay, pSeg);
+          const along = pRay.sub(b.pos).dot(b.dir);
+          if (d < r.r * r.r && along >= 0 && along <= step && (!hit || along < hit.distance)) hit = { remote: r, distance: along, point: pSeg.clone() };
+        }
+      }
+      if (b.team !== playerTeam && playerOn) {
         const pb = player();
         const d = lineRay.set(b.pos, b.dir).distanceSqToSegment(pb.a, pb.b, pRay, pSeg);
         const along = pRay.sub(b.pos).dot(b.dir);
@@ -446,11 +474,15 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         if (hit.player) {
           // revienta en la pantalla: más o menos en el centro, según por dónde llegó
           const local = v1.copy(b.dir).negate().applyQuaternion(camera.quaternion.clone().invert());
-          onPlayerHit?.(THREE.MathUtils.clamp(0.5 + local.x * 0.6, 0.2, 0.8), THREE.MathUtils.clamp(0.5 - local.y * 0.6, 0.25, 0.75), '#' + b.color.getHexString());
+          onPlayerHit?.(THREE.MathUtils.clamp(0.5 + local.x * 0.6, 0.2, 0.8), THREE.MathUtils.clamp(0.5 - local.y * 0.6, 0.25, 0.75), '#' + b.color.getHexString(), b.unit);
+        } else if (hit.remote) {
+          onBurst?.(hit.point, b.dir.clone().negate(), b.color);
+          playSplat(Math.max(0.15, Math.min(1, 1.4 - camera.position.distanceTo(hit.point) / 30)));
+          remotes.onHit(hit.remote.id, b.unit, hit.point);
         } else if (hit.unit) {
           onBurst?.(hit.point, b.dir.clone().negate(), b.color);
           playSplat(Math.max(0.15, Math.min(1, 1.4 - camera.position.distanceTo(hit.point) / 30)));
-          if (markHit(hit.unit, b.pos)) onOut?.(hit.unit.team, b.team);
+          if (markHit(hit.unit, b.pos)) onOut?.(hit.unit.team, b.team, hit.unit, b.unit);
         } else if (hit.solid) {
           onSolidHit?.(hit.solid, b.dir, b.color);
         }
@@ -511,7 +543,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     u.speed = R(SPEED[0], SPEED[1]);
     if (u.route) nearestWaypoint(u);
     u.s.start(); // sigue mirando hacia donde caminaba: gira solo al salir corriendo al próximo punto
-    onBack?.(u.team);
+    onBack?.(u.team, u);
   }
 
   /* ---------------- cada cuadro ---------------- */
@@ -566,8 +598,9 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       if (inBaseZone(u.team, u.x, u.z)) { u.target = null; u.seen = 0; }
       else if ((u.thinkT -= dt) <= 0) { u.thinkT = 0.25; think(u, playerOn); }
       u.cool -= dt;
-      if (u.target && (u.target.unit ? u.target.unit.alive : playerOn) && u.seen >= REACT[u.team]) {
-        const aim = u.target.unit ? chest(u.target.unit, u.target.point) : u.target.point.copy(player().aim);
+      const tr = u.target?.remote;
+      if (u.target && (u.target.unit ? u.target.unit.alive : tr ? tr.alive : playerOn) && u.seen >= REACT[u.team]) {
+        const aim = u.target.unit ? chest(u.target.unit, u.target.point) : tr ? u.target.point.copy(tr.aim) : u.target.point.copy(player().aim);
         u.s.aimAt(aim, true);
         if (u.cool <= 0 && u.s.aimReady()) {
           if (u.burst <= 0) u.burst = Math.floor(R(2, 3.99));
@@ -643,10 +676,17 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   return {
     get active() { return active; },
     /** Empieza una partida: cada uno junto a su bandera (espera a que carguen los modelos) */
-    async start() {
+    async start({ team = 'red', use = null } = {}) {
+      if (use) await grow(use);
       await load();
       time = 0;
-      for (const u of units) {
+      playerTeam = team;
+      // use: cuántos juegan de cada equipo (en línea, las IA de la sala); sin use, todos los cargados
+      const count = { blue: 0, red: 0 };
+      playing = units.filter((u) => !use || count[u.team]++ < (use[u.team] || 0));
+      for (const u of units) if (!playing.includes(u)) { u.holder.visible = false; u.arrow.visible = false; u.alive = false; }
+      course.place(team);
+      for (const u of playing) {
         [u.x, u.z] = u.home;
         u.heading = u.team === 'blue' ? 0 : Math.PI; // de cara al campo
         u.alive = true;
@@ -689,14 +729,14 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       you.x = pb.a.x;
       you.z = pb.a.z;
       you.on = true;
-      for (const u of units) updateUnit(u, dt, playerOn);
+      for (const u of playing) updateUnit(u, dt, playerOn);
       updateBalls(dt, playerOn);
       if (course.beacon.visible) course.beacon.material.opacity = 0.16 + 0.1 * Math.sin(time * 4);
     },
     /** Dónde están los jugadores de la computadora (para que vos no los atravieses) */
     bodies() {
       if (!active) return [];
-      return units.filter((u) => u.holder.visible).map((u) => ({ x: u.x, z: u.z, r: UNIT_R }));
+      return playing.filter((u) => u.holder.visible).map((u) => ({ x: u.x, z: u.z, r: UNIT_R }));
     },
     /** Columna de luz sobre tu bandera (mientras estás eliminado) */
     showBeacon(on) { course.beacon.visible = !!on; },
@@ -704,8 +744,8 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     hitTest(raycaster) {
       if (!active) return null;
       let best = null;
-      for (const u of units) {
-        if (u.team !== 'blue' || inBaseZone(u.team, u.x, u.z)) continue; // en su zona de baja no se marca
+      for (const u of playing) {
+        if (u.team === playerTeam || inBaseZone(u.team, u.x, u.z)) continue; // en su zona de baja no se marca
         const h = rayHitUnit(u, raycaster);
         if (h && (!best || h.distance < best.distance)) best = { ...h, unit: u };
       }
@@ -715,14 +755,20 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     segmentHit(from, to) {
       if (!active) return null;
       let best = null;
-      for (const u of units) {
-        if (u.team !== 'blue') continue;
+      for (const u of playing) {
+        if (u.team === playerTeam) continue;
         const h = segmentHitUnit(u, from, to);
         if (h && (!best || h.distance < best.distance)) best = { ...h, unit: u };
       }
       return best;
     },
     markHit,
+    /** En línea: los jugadores de verdad (para que las IA los vean, les tiren y no los atraviesen) */
+    setRemotes(r) { remotes = r; },
+    /** En línea: las IA de esta partida (la anfitriona transmite su estado) */
+    playing: () => (active ? playing : []),
+    /** En línea: la IA k de ese equipo (para marcarle un impacto que avisó otro jugador) */
+    unit: (team, k) => playing.find((u) => u.team === team && u.k === k) || null,
     /** Para las pruebas automáticas: los jugadores de la computadora y los obstáculos */
     testUnits: () => units,
     testColliders: () => colliders,
