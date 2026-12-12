@@ -324,7 +324,7 @@ async function start() {
     onResume: () => walkMode?.relock(), // seguir jugando después del cartel de salir
   });
 
-  // «Jugar con amigos» (en línea): por ahora solo con ?amigos=1 o con un link de invitación (?sala=…)
+  // «Jugar online» (en línea): el botón para todos; un link de invitación (?sala=…) abre la sala
   initLobby({
     startGame: (session, room, done) => import('./netgame.js').then((m) => m.startNetGame({ session, room, done, getScene: () => scene, walkMode, startMusic, endMusic, dismissWelcome }))
       .catch((e) => { console.warn('Partida en línea no disponible', e); done(); }),

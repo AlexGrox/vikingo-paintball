@@ -1,7 +1,7 @@
 /* ==========================================================================
    «Jugar con amigos» (en línea): botón, vestíbulo, crear sala y sala de espera.
-   - Mientras se construye, el botón aparece solo entrando una vez con ?amigos=1 (queda en ese navegador;
-     ?amigos=0 lo saca). Un link de invitación (?sala=ID) abre la sala directamente.
+   - El botón «Jugar online» está a la vista de todos (desde el 12/12/2026; antes solo con ?amigos=1).
+     Un link de invitación (?sala=ID) abre la sala directamente.
    - Hace falta cuenta con alias (cuenta.js); sin cuenta, el vestíbulo muestra cómo entrar o registrarse.
    - Vestíbulo: salas «Esperando jugadores» (nombre, admin con su insignia, candado si es privada, rojos y azules,
      tiempo que queda) y «En juego» (bandos y marcador, solo para ver). «Crear sala»: nombre, pública o privada
@@ -28,20 +28,14 @@ const fmtClock = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `
 
 // la dirección se lee apenas carga el módulo: el enrutado de la página limpia la barra enseguida
 const START_Q = new URLSearchParams(location.search);
-/** ¿Está habilitado en este navegador? (?amigos=1 lo prende, ?amigos=0 lo apaga) */
-const ENABLED = (() => {
-  try {
-    if (START_Q.get('amigos') === '1') localStorage.setItem(FLAG, '1');
-    if (START_Q.get('amigos') === '0') localStorage.removeItem(FLAG);
-    return localStorage.getItem(FLAG) === '1';
-  } catch { return false; }
-})();
+// (la marca vieja de ?amigos=1 ya no hace falta: se borra)
+try { localStorage.removeItem(FLAG); } catch { /* sin almacenamiento */ }
 
 /** Arma el botón (si corresponde) y atiende los links de invitación. startGame(session, room): arranca la partida. */
 export function initLobby({ startGame } = {}) {
   onGameStart = startGame || null;
   const sala = /^[A-Za-z0-9_-]{6,24}$/.test(START_Q.get('sala') || '') ? START_Q.get('sala') : '';
-  if (ENABLED || sala) {
+  {
     btn = el('button#friends-btn', { type: 'button', onclick: () => openLobby() }, el('span.vb-icon', { 'aria-hidden': 'true' }, '👥'), 'Jugar online');
     document.querySelector('#hud').append(btn);
     // se esconde junto con «Jugar en equipo» (durante una partida o dentro de una sección)
