@@ -50,7 +50,7 @@ export function initTeam({ getScene, onStart, onEnd, onResume, navigate }) {
   onEndCb = onEnd;
   goTo = navigate;
   btn = el('button#team-btn', { type: 'button', onclick: introDialog },
-    el('span.vb-icon', { 'aria-hidden': 'true' }, '⚔️'), LABEL);
+    el('span.vb-icon', { 'aria-hidden': 'true' }, '⚔️'), 'Jugar contra la IA');
   hud = el('div#team-hud', { hidden: true, 'aria-live': 'polite' });
   status = el('div#team-status', { hidden: true, role: 'status' });
   // el botón queda fijo en el contador (solo se renuevan los números: así no se pierde un toque a mitad de camino)
