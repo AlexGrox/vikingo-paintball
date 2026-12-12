@@ -29,7 +29,9 @@ import { serverNow, GAME_MS } from './online.js';
 
 const SEND_MS = 100; // 10 veces por segundo
 const IDLE_MS = 1000; // quieto: una vez por segundo
-const DELAY = 150; // ms de retraso al mostrar a los demás (movimiento suave)
+const DELAY = 110; // ms de retraso mínimo al mostrar a los demás (movimiento suave); se suma el vaivén de la conexión
+const EXTRA_MAX = 260; // … hasta este tanto más, con una conexión muy despareja (celular)
+const AHEAD_MAX = 220; // si un aviso se demora, se sigue moviendo en la misma dirección hasta este tiempo
 const SHOT_FLUSH = 250; // los tiros se juntan y se mandan de a grupos (4 por segundo como mucho)
 const SIDE = { rojo: 'red', azul: 'blue' };
 const PAINT = ['#ff3b1f', '#ffd60a', '#27e36b', '#1e90ff', '#ff2d92', '#b45cff', '#ff8a00', '#00e5ff'];
@@ -200,9 +202,16 @@ function addPuppet(g, W, j) {
     p.holder = h;
     if (j.avatar) { try { await dressAvatar(s.root, JSON.parse(j.avatar)); } catch { /* soldado común */ } }
   }).catch((e) => console.warn('Jugador sin soldado', e));
+  // la hora de cada aviso es la del reloj de Firebase de quien lo manda, que en un celular puede estar corrido
+  // varias décimas: por eso cada uno mide su propia diferencia con cada jugador (off) y cuánto varía (jit)
   p.push = (v) => {
     if (!v || typeof v.x !== 'number') return;
-    p.buf.push({ t: v.t || serverNow(), x: v.x, z: v.z, h: v.h || 0, p: v.p || 0, e: v.e | 0, y: v.y || 0, v: v.v || 0 });
+    const t = v.t || serverNow();
+    const o = performance.now() - t; // demora de este aviso + diferencia de relojes
+    if (p.off == null || o < p.off) p.off = o; // el que llegó más rápido marca la diferencia
+    else p.off += (o - p.off) * 0.01; // (de a poco hacia arriba, por si cambia la red)
+    p.jit = (p.jit || 0) + ((o - p.off) - (p.jit || 0)) * 0.1;
+    p.buf.push({ t, x: v.x, z: v.z, h: v.h || 0, p: v.p || 0, e: v.e | 0, y: v.y || 0, v: v.v || 0 });
     while (p.buf.length > 30) p.buf.shift();
   };
   p.gone = () => { p.buf.length = 0; p.shown = false; };
@@ -271,9 +280,11 @@ function nameTag(text, team, insignia = null) {
 
 /** Dónde está ahora (con 150 ms de retraso, entre los dos avisos que lo rodean) */
 function sample(p) {
-  const T = serverNow() - DELAY;
   const b = p.buf;
   if (!b.length) return null;
+  // se muestra un poco en el pasado (con la hora de quien manda): lo justo para tener siempre dos avisos entre los
+  // que moverlo suave, según cuánto varía su conexión
+  const T = performance.now() - (p.off ?? performance.now() - serverNow()) - DELAY - Math.min(EXTRA_MAX, 2 * (p.jit || 0));
   if (T <= b[0].t) return b[0];
   for (let i = b.length - 1; i > 0; i--) {
     const A = b[i - 1], B = b[i];
@@ -282,7 +293,13 @@ function sample(p) {
       return { x: A.x + (B.x - A.x) * k, z: A.z + (B.z - A.z) * k, h: A.h + angDiff(B.h, A.h) * k, p: A.p + (B.p - A.p) * k, y: A.y + (B.y - A.y) * k, v: A.v + (B.v - A.v) * k, e: k < 0.5 ? A.e : B.e };
     }
   }
-  return b[b.length - 1]; // llegó tarde el último aviso: queda donde estaba
+  // se demoró el próximo aviso: sigue un ratito en la dirección en que venía (si estaba caminando), en vez de frenar
+  const L = b[b.length - 1], A = b[b.length - 2];
+  if (A && L.v > 0.3 && !(L.e & 2) && T - L.t < AHEAD_MAX && L.t - A.t > 20 && L.t - A.t < 400) {
+    const k = (T - L.t) / (L.t - A.t);
+    return { ...L, x: L.x + (L.x - A.x) * k, z: L.z + (L.z - A.z) * k };
+  }
+  return L;
 }
 
 function updatePuppet(p, dt, camera, W) {
