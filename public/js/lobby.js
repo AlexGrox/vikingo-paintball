@@ -42,7 +42,7 @@ export function initLobby({ startGame } = {}) {
   onGameStart = startGame || null;
   const sala = /^[A-Za-z0-9_-]{6,24}$/.test(START_Q.get('sala') || '') ? START_Q.get('sala') : '';
   if (ENABLED || sala) {
-    btn = el('button#friends-btn', { type: 'button', onclick: () => openLobby() }, el('span.vb-icon', { 'aria-hidden': 'true' }, '👥'), 'Jugar con amigos');
+    btn = el('button#friends-btn', { type: 'button', onclick: () => openLobby() }, el('span.vb-icon', { 'aria-hidden': 'true' }, '👥'), 'Jugar online');
     document.querySelector('#hud').append(btn);
     // se esconde junto con «Jugar en equipo» (durante una partida o dentro de una sección)
     const team = document.getElementById('team-btn');
