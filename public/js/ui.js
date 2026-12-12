@@ -78,7 +78,8 @@ export function modal({ title, body, actions = [], wide = false, onClose, closeB
     document.removeEventListener('keydown', onKey);
     onClose && onClose();
   };
-  const onKey = (e) => e.key === 'Escape' && !backdrop.hidden && close(); // escondida (detrás de una partida) no se cierra
+  // Escape cierra solo la de más arriba (con una ventana encima de otra, la de abajo sigue) y no la escondida detrás de una partida
+  const onKey = (e) => e.key === 'Escape' && !backdrop.hidden && backdrop === root.lastElementChild && close();
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('mousedown', (e) => e.target === backdrop && close());
   // un enlace a otra página del sitio (por ejemplo «Mi perfil») cierra la ventana: la página se abre debajo

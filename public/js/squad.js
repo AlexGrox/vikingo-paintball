@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { playShot, playSplat, playWhoosh } from './audio.js';
 import { loadSoldier, SOLDIER_HEIGHT } from './soldier.js';
 import { PAINT } from './runners.js';
+import { LEVEL_NAME } from './niveles.js';
 
 /* ---------------- el campo ---------------- */
 // rombo: centro (cx, cz) y medias diagonales; puntas en (0, 7), (0, -34) y (±18, -13,5)
@@ -97,6 +98,20 @@ const CIRCUIT = {
     [-3, -17], [6, -18.5], [15.5, -22], [23.5, -17.5], [26.5, -11.5, 'hold'], [28.5, -17.5], [20, -24.5], [6, -28.5]],
 };
 const HOLD_TIME = [2.5, 5];
+/* Dificultad de cada IA (se elige al agregarla): «media» es como jugó siempre. «difícil» copia cómo juega el dueño
+   (partida grabada el 11/12/2026): tira de lejos y caminando, frena poco detrás de las cosas y no se mete hondo en el
+   campo rival. «fácil» tarda en apuntar, tira de cerca y se queda más quieta. */
+const LEVEL = {
+  facil: { react: 1.3, aim: 1.7, range: 26, hideRange: 11, cool: [2.4, 3.8], hideChance: 0.55, hide: [4, 7], hold: [4, 6.5], speed: [2.3, 3.0] },
+  media: null,
+  dificil: { react: 0.35, aim: 0.55, range: 45, hideRange: 28, cool: [0.9, 1.6], hideChance: 0.25, hide: [0.8, 1.6], hold: [0.8, 1.6], speed: [3.3, 4.2],
+    zone: { red: [-15, 3], blue: [-29.5, -11.5] } },
+};
+const lv = (u) => LEVEL[u.level] || null;
+const react = (u) => lv(u)?.react ?? REACT[u.team];
+const aimErr = (u) => lv(u)?.aim ?? AIM_ERR[u.team];
+const zoneOf = (u) => lv(u)?.zone?.[u.team] ?? ZONE[u.team];
+const newSpeed = (u) => { const v = lv(u)?.speed ?? SPEED; return R(v[0], v[1]); };
 const UPV = new THREE.Vector3(0, 1, 0);
 const R = (a, b) => a + (b - a) * Math.random();
 const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
@@ -168,6 +183,8 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   let playing = units; // los que juegan esta partida (en línea, solo las IA de la sala)
   // en línea: los otros jugadores de verdad (blancos y cuerpos) y a quién le pegaron las IA
   let remotes = null; // { list(): [{ id, team, a, b, r, aim, alive }], onHit(id, by, point) }
+  let levelMap = null; // dificultad de cada IA (setLevels)
+  const levelFor = (u) => { const v = levelMap?.[u.team]; const l = Array.isArray(v) ? v[u.k] : v; return LEVEL_NAME[l] ? l : 'media'; };
   const balls = [];
   const ballGeo = new THREE.SphereGeometry(0.045, 8, 6);
   const ray = new THREE.Raycaster();
@@ -261,7 +278,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   }
   /** Lugar para agacharse detrás de un tacho: del lado de su bandera (el tacho queda entre él y el otro equipo) */
   function pickCover(u) {
-    const [z0, z1] = ZONE[u.team];
+    const [z0, z1] = zoneOf(u);
     const foe = BASES[u.team === 'blue' ? 'red' : 'blue'];
     const options = [];
     for (const c of covers) {
@@ -281,11 +298,11 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   /** Próximo punto mientras juega: a veces un tacho para agacharse; si no, un lugar dentro de su zona y del rombo,
       mejor cerca de algo que lo cubra */
   function pickGoal(u) {
-    if (Math.random() < HIDE_CHANCE) {
+    if (Math.random() < (lv(u)?.hideChance ?? HIDE_CHANCE)) {
       const spot = pickCover(u);
       if (spot) { u.goal = spot; return; }
     }
-    const [z0, z1] = ZONE[u.team];
+    const [z0, z1] = zoneOf(u);
     let best = null, bestScore = -Infinity;
     for (let k = 0; k < 16; k++) {
       const x = R(-DIAMOND.hx, DIAMOND.hx), z = R(z0, z1);
@@ -394,7 +411,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   }
   function think(u, playerOn) {
     const from = chest(u, v2);
-    let best = null, bestD = u.hideT > 0 ? HIDE_RANGE : RANGE; // agachado, solo a quien se le acerca
+    let best = null, bestD = u.hideT > 0 ? lv(u)?.hideRange ?? HIDE_RANGE : lv(u)?.range ?? RANGE; // agachado, solo a quien se le acerca
     for (const t of targetsOf(u, playerOn)) {
       const d = from.distanceTo(t.point);
       if (d > bestD) continue;
@@ -414,7 +431,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   function fire(u, aim) {
     const from = u.s.muzzle.getWorldPosition(new THREE.Vector3());
     const dist = from.distanceTo(aim);
-    const sd = AIM_ERR[u.team] * (0.3 + dist * 0.03);
+    const sd = aimErr(u) * (0.3 + dist * 0.03);
     const to = aim.clone().add(v1.set(gauss() * sd, gauss() * sd * 0.7, gauss() * sd));
     const dir = to.sub(from).normalize();
     const color = new THREE.Color(PAINT[Math.floor(Math.random() * PAINT.length)]);
@@ -540,7 +557,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     u.seen = 0;
     u.burst = 0;
     u.cool = R(0.8, 1.5);
-    u.speed = R(SPEED[0], SPEED[1]);
+    u.speed = newSpeed(u);
     if (u.route) nearestWaypoint(u);
     u.s.start(); // sigue mirando hacia donde caminaba: gira solo al salir corriendo al próximo punto
     onBack?.(u.team, u);
@@ -573,21 +590,23 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
           // circuito: al llegar sigue al próximo punto (o se agacha un rato, de cara al medio del campo);
           // si en 12 s no llegó (trabado), pasa al siguiente
           if (u.goal.hold && d < 0.5) {
-            u.hideT = R(HOLD_TIME[0], HOLD_TIME[1]);
+            const hold = lv(u)?.hold ?? HOLD_TIME;
+            u.hideT = R(hold[0], hold[1]);
             u.hideFace = u.goal.face;
             u.s.crouch(true);
           }
           u.goal = null;
         } else if (d < 0.15 && u.goal.cover) {
           // llegó al tacho: se agacha unos segundos
-          u.hideT = R(HIDE_TIME[0], HIDE_TIME[1]);
+          const hide = lv(u)?.hide ?? HIDE_TIME;
+          u.hideT = R(hide[0], hide[1]);
           u.hideFace = u.goal.face;
           u.lastCover = u.goal.cover;
           u.goal = null;
           u.s.crouch(true);
         } else if (!u.route && ((d < 0.4 && !u.goal.cover) || (u.goalT += dt) > 10)) {
           u.goal = null;
-          u.speed = R(SPEED[0], SPEED[1]);
+          u.speed = newSpeed(u);
         } else {
           stepTo(u, u.goal, u.speed * dt);
           pace = u.speed;
@@ -599,14 +618,15 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       else if ((u.thinkT -= dt) <= 0) { u.thinkT = 0.25; think(u, playerOn); }
       u.cool -= dt;
       const tr = u.target?.remote;
-      if (u.target && (u.target.unit ? u.target.unit.alive : tr ? tr.alive : playerOn) && u.seen >= REACT[u.team]) {
+      if (u.target && (u.target.unit ? u.target.unit.alive : tr ? tr.alive : playerOn) && u.seen >= react(u)) {
         const aim = u.target.unit ? chest(u.target.unit, u.target.point) : tr ? u.target.point.copy(tr.aim) : u.target.point.copy(player().aim);
         u.s.aimAt(aim, true);
         if (u.cool <= 0 && u.s.aimReady()) {
           if (u.burst <= 0) u.burst = Math.floor(R(2, 3.99));
           fire(u, aim);
           u.burst--;
-          u.cool = u.burst > 0 ? R(0.13, 0.2) : R(1.6, 3);
+          const cool = lv(u)?.cool ?? [1.6, 3];
+          u.cool = u.burst > 0 ? R(0.13, 0.2) : R(cool[0], cool[1]);
         }
       } else {
         u.s.aimAt(null, false);
@@ -676,9 +696,10 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   return {
     get active() { return active; },
     /** Empieza una partida: cada uno junto a su bandera (espera a que carguen los modelos) */
-    async start({ team = 'red', use = null } = {}) {
+    async start({ team = 'red', use = null, levels = null } = {}) {
       if (use) await grow(use);
       await load();
+      if (levels) levelMap = levels;
       time = 0;
       playerTeam = team;
       // use: cuántos juegan de cada equipo (en línea, las IA de la sala); sin use, todos los cargados
@@ -687,6 +708,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       for (const u of units) if (!playing.includes(u)) { u.holder.visible = false; u.arrow.visible = false; u.alive = false; }
       course.place(team);
       for (const u of playing) {
+        u.level = levelFor(u);
         [u.x, u.z] = u.home;
         u.heading = u.team === 'blue' ? 0 : Math.PI; // de cara al campo
         u.alive = true;
@@ -700,7 +722,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         u.cool = R(1, 2);
         u.burst = 0;
         u.thinkT = R(0, 0.25);
-        u.speed = R(SPEED[0], SPEED[1]);
+        u.speed = newSpeed(u);
         u.wp = u.wp0;
         u.goalT = 0;
         u.bumpT = 0;
@@ -765,6 +787,11 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     markHit,
     /** En línea: los jugadores de verdad (para que las IA los vean, les tiren y no los atraviesen) */
     setRemotes(r) { remotes = r; },
+    /** Dificultad de cada IA: { red, blue }, cada uno 'facil' | 'media' | 'dificil' (todo el equipo) o una lista por número */
+    setLevels(levels) {
+      levelMap = levels || null;
+      for (const u of playing) u.level = levelFor(u);
+    },
     /** En línea: las IA de esta partida (la anfitriona transmite su estado) */
     playing: () => (active ? playing : []),
     /** En línea: la IA k de ese equipo (para marcarle un impacto que avisó otro jugador) */

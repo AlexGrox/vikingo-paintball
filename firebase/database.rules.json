@@ -124,6 +124,9 @@
             "orden": {
               ".validate": "newData.isNumber()"
             },
+            "nivel": {
+              ".validate": "newData.isString() && newData.val().matches(/^(facil|media|dificil)$/)"
+            },
             "$otro": {
               ".validate": false
             }

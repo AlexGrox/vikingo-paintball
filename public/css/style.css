@@ -171,6 +171,20 @@ body.walking #voucher-hud span, body.walking #team-hud span { padding: 4px 12px;
 }
 .walk-ui.touch .walk-hint { max-width: calc(100% - 2 * (var(--pad) + 56px)); font-size: 14px; padding: 6px 12px; border-radius: 14px; }
 .walk-hint.gone { opacity: 0; }
+/* zoom de la mira (walk.js): lupa en el celular, arriba a la izquierda del círculo de apuntar; viñeta mientras se acerca */
+.walk-zoom {
+  position: absolute; pointer-events: auto; touch-action: none; cursor: pointer;
+  right: calc(max(26px, calc(env(safe-area-inset-right) + 16px)) + var(--pad) - 18px);
+  bottom: calc(max(22px, env(safe-area-inset-bottom)) + var(--pad) - 18px);
+  width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center;
+  border: 2px solid rgba(232, 177, 58, .75); background: rgba(21, 16, 11, .62); color: #fff6df; backdrop-filter: blur(3px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+}
+.walk-zoom.on { background: var(--accent); color: var(--accent-ink); }
+.walk-ui.portrait .walk-zoom { display: none; }
+.walk-scope { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .15s;
+  background: radial-gradient(circle at 50% 50%, transparent 34%, rgba(0, 0, 0, .55) 62%, rgba(0, 0, 0, .8) 100%); }
+.walk-ui.zooming .walk-scope { opacity: 1; }
 .walk-pad {
   position: absolute; bottom: max(22px, env(safe-area-inset-bottom)); width: var(--pad); height: var(--pad); border-radius: 50%;
   pointer-events: auto; touch-action: none; display: grid; place-items: center;
@@ -408,6 +422,30 @@ body.walking #team-btn::after { display: none; }
   backdrop-filter: blur(4px); text-shadow: 0 2px 6px rgba(0, 0, 0, .6);
 }
 #team-hud .th-stats { display: contents; }
+/* tabla de bajas (Tab en la PC; en el celular, el botón 📋 al lado de «Salir», mientras se mantiene apretado) */
+#team-hud .th-board {
+  pointer-events: auto; touch-action: none; cursor: pointer; align-self: center; padding: 5px 10px; border-radius: 12px; font-size: 18px; line-height: 1;
+  background: rgba(15, 10, 6, .66); border: 1px solid var(--line-strong); color: #fff6df; backdrop-filter: blur(4px);
+}
+@media (pointer: fine) { #team-hud .th-board { display: none; } }
+#score-board {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 7; pointer-events: none;
+  width: min(760px, calc(100% - 24px)); max-height: calc(100% - 120px); overflow: hidden;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 14px 16px; border-radius: 16px;
+  background: rgba(15, 10, 6, .62); border: 1px solid var(--line-strong); backdrop-filter: blur(3px); color: #fff6df;
+  font-family: var(--font-ui); text-shadow: 0 1px 3px rgba(0, 0, 0, .7);
+}
+#score-board[hidden] { display: none; }
+body.board-open .float-msg { visibility: hidden; }
+#score-board h4 { margin: 0 0 6px; letter-spacing: .06em; text-transform: uppercase; font-size: 16px; }
+#score-board .red h4 { color: #ff9a8a; }
+#score-board .blue h4 { color: #9cc4ff; }
+#score-board table { width: 100%; border-collapse: collapse; font-size: 15px; }
+#score-board th { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; opacity: .75; text-align: left; padding: 2px 6px; }
+#score-board td { padding: 3px 6px; border-top: 1px solid rgba(255, 255, 255, .08); }
+#score-board td:nth-child(n+2), #score-board th:nth-child(n+2) { text-align: center; width: 1%; white-space: nowrap; }
+#score-board tr.me td { color: var(--accent); font-weight: 700; }
+@media (max-height: 520px) { #score-board { gap: 10px; padding: 8px 10px; } #score-board table { font-size: 13px; } #score-board td { padding: 1px 5px; } }
 #team-hud .th-exit:hover { background: rgba(160, 28, 16, .9); }
 #team-hud .th-exit[hidden] { display: none; }
 body.walking #team-hud .th-exit { padding: 5px 10px; font-size: 13px; }
@@ -468,6 +506,21 @@ body.walking #team-status { top: calc(var(--admin-h) + max(6px, env(safe-area-in
 body.in-section #team-status { display: none; }
 .voucher-intro .team-red { color: #ff8a78; }
 .voucher-intro .team-blue { color: #8fb8ff; }
+/* dificultad de la computadora en el cartel del juego en equipo */
+.ia-levels { margin: 12px 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(0,0,0,.18); display: grid; gap: 8px; }
+.ia-lv-title { margin: 0; }
+.ia-lv-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ia-lv-label { min-width: 120px; font-weight: 600; }
+.ia-lv-label.red { color: #ff8a78; }
+.ia-lv-label.blue { color: #8fb8ff; }
+.ia-lv-chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.ia-lv { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: transparent; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.ia-lv.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.ia-lv-each summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.ia-lv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.ia-lv-grid > div { display: grid; gap: 4px; align-content: start; }
+.ia-lv-one { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; }
+.ia-lv-one select { padding: 2px 4px; border-radius: 8px; border: 1px solid var(--line-strong); background: rgba(0,0,0,.35); color: var(--text); font: inherit; font-size: 13px; }
 .voucher-intro p { margin: 0 0 .8em; font-size: 17px; line-height: 1.5; }
 .voucher-prize { font-size: 19px; line-height: 1.5; margin: 0 0 18px; color: #fff6df; }
 .voucher-form .form-grid, .voucher-form .field { margin-bottom: 6px; }
@@ -1167,6 +1220,11 @@ table.games-table td.num { text-align: right; font-variant-numeric: tabular-nums
 .rp-badge { font-size: 18px; }
 .rp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-name small { color: var(--muted); }
+/* dificultad de cada IA en la sala (el admin la cambia; los demás la ven) */
+.rp-level { padding: 2px 4px; border-radius: 8px; border: 1px solid var(--line-strong); background: rgba(0,0,0,.35); color: var(--text); font: inherit; font-size: 13px; }
+.rp-level-tag { font-size: 12px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); }
+.rp-level-tag.facil { color: #9be39f; border-color: rgba(155, 227, 159, .5); }
+.rp-level-tag.dificil { color: #ff9a8a; border-color: rgba(255, 154, 138, .5); }
 .rp-kick { border: 0; background: transparent; color: #ff8b7a; font-size: 16px; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
 .rp-kick:hover { background: rgba(255, 90, 70, .15); }
 .room-admin { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 0; }
@@ -1176,7 +1234,13 @@ table.games-table td.num { text-align: right; font-variant-numeric: tabular-nums
 .chat-list { list-style: none; margin: 0 0 8px; padding: 8px 10px; height: 170px; overflow-y: auto; border-radius: 10px; background: rgba(0,0,0,.25); border: 1px solid var(--line); display: grid; align-content: start; gap: 3px; font-size: 15px; overflow-wrap: anywhere; }
 .chat-list li.sys { color: var(--muted); font-style: italic; font-size: 14px; }
 .chat-list li.mine strong { color: var(--accent); }
-.chat-form { display: flex; gap: 6px; }
+.chat-form { display: flex; gap: 6px; position: relative; }
+.btn.emoji-btn { font-size: 22px; line-height: 1; padding: 4px 10px; letter-spacing: 0; }
+.emoji-panel { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 2; display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 2px;
+  padding: 8px; border-radius: 12px; background: #241a10; border: 1px solid var(--line-strong); box-shadow: 0 8px 24px rgba(0,0,0,.5); max-height: 150px; overflow-y: auto; }
+.emoji-panel[hidden] { display: none; }
+.emoji-panel button { font-size: 22px; line-height: 1; padding: 6px 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.emoji-panel button:hover, .emoji-panel button:focus-visible { background: rgba(232, 177, 58, .2); }
 .chat-form input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line-strong); background: rgba(0,0,0,.25); color: var(--text); font: inherit; }
 .room-side { display: grid; gap: 8px; }
 .room-invite { display: grid; gap: 8px; }

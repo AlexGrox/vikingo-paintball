@@ -60,6 +60,9 @@ export async function startNetGame({ session, room, done, getScene, dismissWelco
   // IA de la sala: ia_rojo_1… → la unidad k de ese equipo en squad.js (en orden)
   g.aiIds = { red: room.ia.filter((x) => x.bando === 'rojo').map((x) => x.uid).sort(), blue: room.ia.filter((x) => x.bando === 'azul').map((x) => x.uid).sort() };
   g.aiOf = (u) => g.aiIds[u.team]?.[u.k] || null;
+  // dificultad de cada IA (la eligió el admin al agregarla)
+  const nivelOf = (aid) => room.ia.find((x) => x.uid === aid)?.nivel || 'media';
+  g.levels = { red: g.aiIds.red.map(nivelOf), blue: g.aiIds.blue.map(nivelOf) };
   g.unitOf = (aid) => {
     for (const t of ['red', 'blue']) { const k = g.aiIds[t].indexOf(aid); if (k >= 0) return scene.team.squad.unit(t, k); }
     return null;
@@ -116,8 +119,8 @@ export async function startNetGame({ session, room, done, getScene, dismissWelco
   if (current !== g) return;
   if (serverNow() > room.empieza + GAME_MS - 3000) { cleanup(g); done(); return; } // ya terminó
   const ok = await startOnlineGame({
-    side, slot: Math.max(0, room.jugadores.filter((j) => j.bando === mine.bando).findIndex((j) => j.uid === me.uid)), endAt: endAt(), ai: g.host ? { red: g.aiIds.red.length, blue: g.aiIds.blue.length } : { red: 0, blue: 0 },
-    hooks: { onEvent: (t, d) => onLocalEvent(g, t, d), onExit: () => leave(g), onFinish: () => finish(g) },
+    side, slot: Math.max(0, room.jugadores.filter((j) => j.bando === mine.bando).findIndex((j) => j.uid === me.uid)), endAt: endAt(), ai: g.host ? { red: g.aiIds.red.length, blue: g.aiIds.blue.length } : { red: 0, blue: 0 }, levels: g.levels,
+    hooks: { onEvent: (t, d) => onLocalEvent(g, t, d), onExit: () => leave(g), onFinish: () => finish(g), board: () => boardRows(g) },
   });
   if (!ok) { cleanup(g); done(); return; }
   g.started = true;
@@ -486,7 +489,7 @@ async function becomeHost(g, takeover) {
       const p = g.puppets.get(aid);
       if (p) { last[aid] = { x: p.x, z: p.z, h: p.heading, out: !p.alive }; p.dispose(); g.puppets.delete(aid); }
     }
-    await sq.start({ team: g.side, use: { red: g.aiIds.red.length, blue: g.aiIds.blue.length } });
+    await sq.start({ team: g.side, use: { red: g.aiIds.red.length, blue: g.aiIds.blue.length }, levels: g.levels });
     for (const u of sq.playing()) {
       const l = last[g.aiOf(u)];
       if (!l) continue;
@@ -560,6 +563,16 @@ function cleanup(g) {
 }
 
 function toast(msg) { floatMessage(msg); }
+
+/** Tabla de bajas mientras se juega (Tab): todos los de la sala, con sus bajas y las veces que los eliminaron */
+function boardRows(g) {
+  const r = g.session.room() || g.room;
+  const rows = { red: [], blue: [] };
+  for (const j of r?.todos || []) {
+    rows[j.bando === 'rojo' ? 'red' : 'blue'].push({ name: j.alias, icon: j.ia ? '🤖' : badge(j.jerarquia), kills: g.kills[j.uid] || 0, deaths: g.deaths[j.uid] || 0, me: j.uid === g.me.uid });
+  }
+  return rows;
+}
 
 function resultDialog(g, r, result, saved, amAdmin) {
   const red = g.score.red, blue = g.score.blue;

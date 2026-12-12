@@ -2343,8 +2343,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   // puedan pegar al volver; outT: segundos eliminado (sin caminar por el campo, volvés solo a los 8 s)
   const team = { active: false, playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false, locked: true, atShop: false, side: 'red' };
   let walkSpawn = null; // en línea, del equipo azul: salís de tu bandera, del otro lado del campo
-  // dónde se recarga: solo parado frente al mostrador del puesto de la Tienda, bajo el toldo (en coordenadas del puesto:
-  // a lo ancho del mostrador y hasta SHOP_REACH m por delante de él; atrás y a los costados no)
+  // dónde se recarga: parado frente al mostrador del puesto de la Tienda, bajo el toldo, o detrás del mostrador (en
+  // coordenadas del puesto: a lo ancho del mostrador y hasta SHOP_REACH m por delante, o en el hueco de atrás)
   const SHOP = (() => {
     const st = STATIONS.tienda, c = Math.cos(st.rot), s = Math.sin(st.rot);
     const front = 1.375; // frente del mostrador
@@ -2358,7 +2358,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       z: st.prop[1] + c * (front + 0.4 + SHOP_REACH / 2),
       has(x, z) {
         const p = ahead(x, z);
-        return Math.abs(p.lx) <= 2.1 && p.lz >= front && p.lz <= front + 0.4 + SHOP_REACH;
+        if (Math.abs(p.lx) <= 2.1 && p.lz >= front && p.lz <= front + 0.4 + SHOP_REACH) return true;
+        return this.behind(x, z); // detrás del mostrador también (cubierto mientras recargás)
       },
       /** ¿Detrás del mostrador (en el hueco hasta la pared)? Ahí se ofrece agacharse, como junto a un tacho */
       behind(x, z) {
@@ -2832,6 +2833,11 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     scene.add(blades);
   }
 
+  // zoom de la mira (botón derecho del ratón, o el botón de la lupa en el celular): la vista se acerca ZOOM_X veces
+  const ZOOM_X = 2.2;
+  const ZOOM = { on: false, k: 0 }; // k: 0 = vista normal … 1 = acercada del todo (va de a poco)
+  let baseFov = 55; // el ángulo de la cámara sin zoom (depende de la forma de la pantalla)
+  const zoomedFov = () => 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov / 2)) / (1 + ZOOM.k * (ZOOM_X - 1))));
   let layoutInfo = { W: 1, H: 1 };
   function layout() {
     const w = canvas.clientWidth || window.innerWidth;
@@ -2839,10 +2845,11 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     renderer.setSize(w, h, false);
     const aspect = w / h;
     camera.aspect = aspect;
-    camera.fov = aspect < 0.8 ? 72 : aspect < 1.3 ? 63 : 55;
+    baseFov = aspect < 0.8 ? 72 : aspect < 1.3 ? 63 : 55;
+    camera.fov = zoomedFov();
     camera.updateProjectionMatrix();
 
-    const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(baseFov / 2));
     const H = DEPTH * tanHalf;
     const W = H * aspect;
     layoutInfo = { W, H };
@@ -3068,7 +3075,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
 
   function positionGun() {
     const d = 0.62;
-    const h = d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const h = d * Math.tan(THREE.MathUtils.degToRad(baseFov / 2));
     const w = h * camera.aspect;
     const portrait = camera.aspect < 0.8;
     gunPivot.position.set(w * (portrait ? 0.42 : 0.4), -h * (portrait ? 0.52 : 0.55), -d);
@@ -3307,6 +3314,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   }
   function endWalk() {
     if (!WALK.active) return;
+    setZoom(false, true);
     WALK.active = false;
     WALK.mx = WALK.my = WALK.vx = WALK.vz = 0;
     pointerActive = false;
@@ -3331,7 +3339,21 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     }
     return [x, z];
   }
+  /** Zoom de la mira: on = acercar; now = sin transición */
+  function setZoom(on, now = false) {
+    ZOOM.on = !!on;
+    if (now) { ZOOM.k = ZOOM.on ? 1 : 0; camera.fov = zoomedFov(); camera.updateProjectionMatrix(); }
+  }
+  function updateZoom(dt) {
+    const want = ZOOM.on && WALK.active && !team.playerOut ? 1 : 0;
+    if (ZOOM.k === want) return;
+    ZOOM.k += (want - ZOOM.k) * Math.min(1, dt * 14);
+    if (Math.abs(want - ZOOM.k) < 0.01) ZOOM.k = want;
+    camera.fov = zoomedFov();
+    camera.updateProjectionMatrix();
+  }
   function updateWalk(dt) {
+    updateZoom(dt);
     const k = Math.min(1, dt * 9);
     // agachado: quieto; moverte te levanta
     const moving = Math.abs(WALK.mx) + Math.abs(WALK.my) > 0.05;
@@ -3414,6 +3436,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   Object.defineProperty(walkApi, 'crouched', { get: () => VIEW.crouch });
   /** Vista: 'fp' (primera persona) o 'tp' (desde atrás de tu soldado); se recuerda en este navegador */
   Object.defineProperty(walkApi, 'view', { get: () => VIEW.mode });
+  /** ¿Con zoom de la mira? */
+  Object.defineProperty(walkApi, 'zoomed', { get: () => ZOOM.on });
   Object.assign(walkApi, {
     pose: () => ({ x: WALK.x, z: WALK.z, yaw: WALK.yaw, pitch: WALK.pitch }),
     start: startWalk,
@@ -3429,7 +3453,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     nearCover,
     setView,
     toggleView: () => setView(VIEW.mode === 'tp' ? 'fp' : 'tp'),
+    setZoom: (on) => setZoom(on),
     look(dYaw, dPitch) {
+      // con zoom se gira más despacio (para apuntar fino)
+      const z = 1 / (1 + ZOOM.k * (ZOOM_X - 1));
+      dYaw *= z;
+      dPitch *= z;
       // en el juego en equipo se gira entero (tu bandera queda detrás de donde arrancás)
       WALK.yaw = team.active ? WALK.yaw + dYaw : clamp(WALK.yaw + dYaw, -YAW_MAX, YAW_MAX);
       WALK.pitch = clamp(WALK.pitch + dPitch, PITCH_MIN, PITCH_MAX);
@@ -3842,7 +3871,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     gunPivot.quaternion.copy(curQ).slerp(tmpQ, 1 - Math.pow(0.0005, dt));
     const base = gunPivot.userData.base;
     if (base) gunPivot.position.set(base.x, base.y + Math.sin(t * 1.8) * 0.003 - gunAway * 0.45, base.z + Math.sin(t * 0.9) * 0.002 + gunAway * 0.1);
-    gunPivot.visible = gunAway < 0.97 && !tpOn();
+    gunPivot.visible = gunAway < 0.97 && !tpOn() && ZOOM.k < 0.35; // apuntando con zoom no se ve la marcadora
     updateMe(dt);
     stations.animate(t);
     links.update(t, dt);
@@ -4070,7 +4099,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     /** Juego en equipo: arranca y termina a los jugadores de la computadora; onEvent avisa las bajas */
     team: Object.assign(teamApi, {
       /** side: tu equipo ('red' o 'blue', en línea); ai: cuántos de la computadora juegan de cada equipo ({ red, blue }) */
-      async start({ side = 'red', ai = null, slot = 0 } = {}) {
+      async start({ side = 'red', ai = null, slot = 0, levels = null } = {}) {
         Object.assign(team, { playerOut: false, safe: 0, outT: 0, paused: false, ammo: AMMO_MAX, refilling: false, locked: true, atShop: false, side });
         // del lado azul salís delante de su bandera, mirando hacia el campo (como del rojo, pero del otro lado);
         // en línea, cada uno del mismo equipo sale a un costado del anterior (slot: su número en el equipo)
@@ -4078,7 +4107,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         walkSpawn = side === 'blue' ? { x: BASES.blue.x + off, z: BASES.blue.z + (BASES.red.z - HOME_POS.z), yaw: Math.PI }
           : off ? { x: HOME_POS.x + off, z: HOME_POS.z, yaw: 0 } : null;
         runner.setEnabled(false);
-        await squad.start({ team: side, use: ai });
+        await squad.start({ team: side, use: ai, levels }); // levels: dificultad de las IA
         team.active = true;
         links.setQuiet(true); // las placas de redes no invitan a dispararles
         setLinkTip(null);

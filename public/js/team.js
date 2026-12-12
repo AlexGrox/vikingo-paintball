@@ -21,6 +21,7 @@ import { floatMessage } from './screen-splats.js';
 import { accountPanel, getAccount, battleStart, battleEnd, loadProfile, matchStart, matchEnd, rankOf } from './cuenta.js';
 import { openAvatarDialog } from './perfil.js';
 import { TEAM_SIZE, IS_MOBILE } from './device.js';
+import { LEVELS, LEVEL_NAME } from './niveles.js';
 
 const SECONDS = 300;
 const LABEL = `Jugar en equipo ${TEAM_SIZE} vs ${TEAM_SIZE}`;
@@ -38,6 +39,8 @@ let stats = null;
 let exitBtn = null;
 let ammo = null; // termómetro de bolitas { root, fill, num }
 let emptyMsgAt = 0;
+let board = null; // tabla de bajas de cada jugador (Tab, o el botón 📋 en el celular)
+let boardT = 0;
 let game = null; // { endAt, startedAt, timer, over, score: { red, blue }, mine, deaths, out, pausedAt, pausedTotal, tokenP }
 
 export function initTeam({ getScene, onStart, onEnd, onResume, navigate }) {
@@ -53,7 +56,20 @@ export function initTeam({ getScene, onStart, onEnd, onResume, navigate }) {
   // el botón queda fijo en el contador (solo se renuevan los números: así no se pierde un toque a mitad de camino)
   stats = el('div.th-stats');
   exitBtn = el('button.th-exit', { type: 'button', onclick: exitDialog, title: 'Terminar la partida' }, 'Salir ✕');
-  hud.append(stats, exitBtn);
+  // tabla de bajas: mientras se mantiene apretado Tab (PC) o el botón 📋 (celular)
+  board = el('div#score-board', { hidden: true, 'aria-live': 'polite' });
+  const boardBtn = el('button.th-board', { type: 'button', title: 'Bajas de cada jugador (mantené apretado)', 'aria-label': 'Bajas de cada jugador' }, '📋');
+  boardBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); boardBtn.setPointerCapture?.(e.pointerId); showBoard(true); });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) boardBtn.addEventListener(t, () => showBoard(false));
+  boardBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || !game || game.over || e.target?.closest?.('.modal')) return;
+    e.preventDefault(); // Tab no salta entre botones durante la partida
+    if (!e.repeat) showBoard(true);
+  });
+  addEventListener('keyup', (e) => { if (e.key === 'Tab') showBoard(false); });
+  addEventListener('blur', () => showBoard(false));
+  hud.append(stats, boardBtn, exitBtn);
   // termómetro de bolitas: el tubo se vacía y pasa de verde a rojo; en el bulbo, cuántas quedan
   const fill = el('div.am-fill'), num = el('span.am-num', {}, '100');
   ammo = {
@@ -61,7 +77,7 @@ export function initTeam({ getScene, onStart, onEnd, onResume, navigate }) {
       el('div.am-tube', {}, fill, el('div.am-glass')), el('div.am-bulb', {}, num), el('div.am-label', {}, 'bolitas')),
     fill, num,
   };
-  document.querySelector('#hud').append(btn, hud, status, ammo.root);
+  document.querySelector('#hud').append(btn, hud, status, ammo.root, board);
   refresh();
   return { requestExit: exitDialog };
 }
@@ -91,7 +107,40 @@ function introAccount() {
   return box;
 }
 
+/* Dificultad de las IA de la partida contra la computadora: por equipo (tus compañeros y los rivales) o una por una.
+   Se recuerda en este navegador. */
+const LEVELS_KEY = 'vp_ia_niveles';
+function savedLevels() {
+  const n = { red: TEAM_SIZE - 1, blue: TEAM_SIZE };
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(LEVELS_KEY)); } catch { /* sin almacenamiento */ }
+  const fix = (t) => Array.from({ length: n[t] }, (_, k) => (LEVELS.includes(v?.[t]?.[k]) ? v[t][k] : 'media'));
+  return { red: fix('red'), blue: fix('blue') };
+}
+function levelsPicker(levels) {
+  const save = () => { try { localStorage.setItem(LEVELS_KEY, JSON.stringify(levels)); } catch { /* modo privado */ } };
+  const box = el('div.ia-levels');
+  const draw = () => {
+    const row = (t, label) => {
+      const all = levels[t].every((l) => l === levels[t][0]) ? levels[t][0] : null; // todo el equipo igual
+      return el('div.ia-lv-row', {}, el('span.ia-lv-label.' + t, {}, label),
+        el('div.ia-lv-chips', { role: 'group', 'aria-label': `Dificultad: ${label}` }, LEVELS.map((l) =>
+          el('button.ia-lv' + (all === l ? '.on' : ''), { type: 'button', 'aria-pressed': String(all === l), onclick: () => { levels[t].fill(l); save(); draw(); } }, LEVEL_NAME[l]))));
+    };
+    const one = (t) => levels[t].map((l, k) => el('label.ia-lv-one', {}, `IA ${k + 1}`,
+      el('select', { 'aria-label': `Dificultad de la IA ${k + 1} (${t === 'red' ? 'compañero' : 'rival'})`, onchange: (e) => { levels[t][k] = e.target.value; save(); draw(); } },
+        LEVELS.map((x) => el('option', { value: x, selected: x === l }, LEVEL_NAME[x])))));
+    const details = el('details.ia-lv-each', { open: box.dataset.open === '1', ontoggle: (e) => { box.dataset.open = e.target.open ? '1' : ''; } },
+      el('summary', {}, 'Elegir la dificultad de cada IA'),
+      el('div.ia-lv-grid', {}, el('div', {}, el('strong.team-red', {}, 'Compañeros'), ...one('red')), el('div', {}, el('strong.team-blue', {}, 'Rivales'), ...one('blue'))));
+    box.replaceChildren(el('p.ia-lv-title', {}, el('strong', {}, 'Dificultad de la computadora')), row('red', 'Tus compañeros'), row('blue', 'Rivales'), details);
+  };
+  draw();
+  return box;
+}
+
 function introDialog() {
+  const levels = savedLevels();
   modal({
     title: LABEL,
     body: el('div.voucher-intro', {},
@@ -100,23 +149,24 @@ function introDialog() {
       el('p', {}, 'Cada impacto es una baja para el equipo que tiró. El eliminado tiene que volver caminando a su bandera para recuperar la vida: la tuya es la roja, detrás de donde arrancás.'),
       el('p', {}, `La partida dura ${SECONDS / 60} minutos y gana el equipo con más bajas.`),
       el('p', {}, 'Tenés 100 bolitas (abajo a la derecha). Cuando te queden 15 o menos, parate frente al mostrador de la Tienda, ', el('strong', {}, 'donde está el frasco de bolitas'),
-        ' —el puesto de toldo a rayas, a la derecha del campo— y se recargan solas. Con más de 15 no se puede recargar: cuidalas.'),
+        ' —el puesto de toldo a rayas, a la derecha del campo— (o metete detrás del mostrador) y se recargan solas. Con más de 15 no se puede recargar: cuidalas.'),
       el('p.help', {}, 'Movete para esquivar las bolas y cubrite detrás de los bidones, la torre y la caja. El límite del campo es el cerco de yuyos altos.'),
+      levelsPicker(levels),
       introAccount()
     ),
     actions: [
       { label: 'Ahora no', variant: 'ghost', onClick: (cl) => cl() },
-      { label: '¡Empezar!', onClick: (cl) => { cl(); startGame(); } },
+      { label: '¡Empezar!', onClick: (cl) => { cl(); startGame(levels); } },
     ],
   });
 }
 
-async function startGame() {
+async function startGame(levels = savedLevels()) {
   const s = scene();
   if (!s?.team || game) return;
   btn.disabled = true;
   try {
-    await s.team.start();
+    await s.team.start({ levels });
   } catch (e) {
     console.warn('No se pudo empezar el juego en equipo', e);
     toast('No se pudo cargar el juego. Probá de nuevo en unos segundos.', 'err', 4000);
@@ -148,10 +198,10 @@ async function startGame() {
    La partida en línea no se pausa; las bajas y el resultado los maneja netgame.js. */
 /** side: 'red' | 'blue'; ai: IA de cada equipo que mueve esta compu ({ red, blue }) o null; endAt: fin (performance.now);
  *  hooks: { onEvent(tipo, datos), onExit(), onFinish() } */
-export async function startOnlineGame({ side, ai = null, slot = 0, endAt, hooks }) {
+export async function startOnlineGame({ side, ai = null, slot = 0, endAt, levels = null, hooks }) {
   const s = scene();
   if (!s?.team || game) return false;
-  await s.team.start({ side, ai, slot });
+  await s.team.start({ side, ai, slot, levels });
   const now = performance.now();
   game = { online: { side, ...hooks }, startedAt: now, endAt, timer: setInterval(tick, 250), over: false, score: { red: 0, blue: 0 }, mine: 0, deaths: 0, out: false, pausedAt: 0, pausedTotal: 0 };
   s.team.onEvent = onEvent;
@@ -335,6 +385,7 @@ function onEvent(type, data = {}) {
   if (!game || game.over) return;
   if (game.online) return onlineEvent(type, data);
   if (type === 'out') {
+    tally(data.byPlayer ? 'me' : data.shooter, data.unit);
     game.score[data.by]++;
     if (data.team === 'blue') {
       if (data.byPlayer) game.mine++;
@@ -343,6 +394,7 @@ function onEvent(type, data = {}) {
       floatMessage('¡Eliminaron a un compañero!');
     }
   } else if (type === 'player-out') {
+    tally(data.unit, 'me');
     game.score.blue++;
     game.deaths++;
     game.out = true;
@@ -366,6 +418,48 @@ function onEvent(type, data = {}) {
     trackEvent('equipo_recarga');
   }
   tick();
+}
+
+/** Partida contra la computadora: suma la baja al que tiró y al eliminado (unidades de la escena o 'me') */
+function tally(by, victim) {
+  const st = (game.stats ||= new Map());
+  const get = (who) => st.get(who) || (st.set(who, { kills: 0, deaths: 0 }), st.get(who));
+  if (by) get(by).kills++;
+  if (victim) get(victim).deaths++;
+}
+
+/** Filas de la tabla de bajas: { red: [...], blue: [...] } con { name, icon, kills, deaths, me } */
+function boardRows() {
+  if (game.online) return game.online.board?.() || { red: [], blue: [] };
+  const st = game.stats || new Map();
+  const of = (who) => st.get(who) || { kills: 0, deaths: 0 };
+  const acc = getAccount();
+  const rows = { red: [{ name: acc?.alias || 'Vos', icon: '🎯', ...of('me'), me: true }], blue: [] };
+  for (const u of scene()?.team?.squad?.playing() || []) rows[u.team]?.push({ name: `IA ${u.k + 1}`, icon: '🤖', ...of(u) });
+  return rows;
+}
+
+/** Muestra (o esconde) la tabla de bajas; mientras se ve, se actualiza sola */
+function showBoard(on) {
+  clearInterval(boardT);
+  document.body.classList.toggle('board-open', !!(on && game)); // los cartelitos («¡Baja!») no tapan la tabla
+  if (!on || !game) { board.hidden = true; return; }
+  const draw = () => {
+    if (!game) { showBoard(false); return; }
+    const rows = boardRows();
+    const side = (t) => {
+      const list = [...rows[t]].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+      return el('div.sb-side.' + t, {},
+        el('h4', {}, `${t === 'red' ? 'Rojo' : 'Azul'} · ${game.score[t]} bajas`),
+        el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Jugador'), el('th', {}, 'Bajas'), el('th', {}, 'Eliminado'))),
+          el('tbody', {}, ...list.map((j) => el('tr' + (j.me ? '.me' : ''), {},
+            el('td', {}, j.icon ? j.icon + ' ' : '', j.name, j.me ? el('small', {}, ' (vos)') : ''), el('td', {}, String(j.kills)), el('td', {}, String(j.deaths)))))));
+    };
+    board.replaceChildren(side('red'), side('blue'));
+  };
+  draw();
+  board.hidden = false;
+  boardT = setInterval(draw, 500);
 }
 
 /** En línea: la escena avisa lo tuyo (las bajas las cuenta netgame.js con lo que avisan todos) */
@@ -418,6 +512,7 @@ function finish() {
 function end() {
   const s = scene();
   game = null;
+  showBoard(false);
   hud.hidden = true;
   status.hidden = true;
   ammo.root.hidden = true;

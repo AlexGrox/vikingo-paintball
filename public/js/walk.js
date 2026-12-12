@@ -60,7 +60,7 @@ export function initWalk({ scene, home, button, onStart }) {
   function buildUi() {
     const hint = el('p.walk-hint', { role: 'status' }, TOUCH
       ? 'Izquierda: moverte · Derecha: apuntá y tocá para disparar'
-      : 'W A S D: moverte · Mouse: apuntar · Clic: disparar · Espacio: saltar · Ctrl: agacharte · V: vista · Esc: salir');
+      : 'W A S D: moverte · Mouse: apuntar · Clic: disparar · Clic derecho: zoom · Espacio: saltar · Ctrl: agacharte · V: vista · Esc: salir');
     const exit = el('button.walk-exit', { type: 'button', 'aria-label': 'Salir del recorrido', onclick: requestExit }, icon('close', 18), el('span', {}, TOUCH ? 'Salir' : 'Salir (Esc)'));
     if (exitHandler) exit.style.display = 'none'; // en la partida ya está el botón «Salir» junto al contador
     const view = el('button.walk-view', { type: 'button', onclick: () => { walk.toggleView(); drawView(); view.blur(); } });
@@ -68,7 +68,16 @@ export function initWalk({ scene, home, button, onStart }) {
     const crouch = TOUCH
       ? el('button.walk-crouch', { type: 'button', hidden: true, onclick: () => { walk.toggleCrouch(); vibrate(10); } })
       : el('p.walk-crouch-tip', { hidden: true });
-    const root = el('div.walk-ui' + (TOUCH ? '.touch' : ''), { 'aria-label': 'Controles para recorrer el campo' }, exit, view, crouch, hint);
+    // zoom de la mira en el celular: una lupa que acerca la vista mientras la tenés apretada
+    const zoomBtn = TOUCH ? el('button.walk-zoom', { type: 'button', 'aria-label': 'Zoom de la mira (mantené apretado)', title: 'Zoom' },
+      el('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="22" height="22"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15 15l6 6M10 7v6M7 10h6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>' })) : null;
+    if (zoomBtn) {
+      zoomBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); zoomBtn.setPointerCapture?.(e.pointerId); zoom(true); vibrate(6); });
+      for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) zoomBtn.addEventListener(t, () => zoom(false));
+      zoomBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
+    const scope = el('div.walk-scope', { 'aria-hidden': 'true' });
+    const root = el('div.walk-ui' + (TOUCH ? '.touch' : ''), { 'aria-label': 'Controles para recorrer el campo' }, scope, exit, view, crouch, hint, zoomBtn || '');
     let movePad = null, aimPad = null;
     if (TOUCH) {
       movePad = el('div.walk-pad.walk-move', { 'aria-label': 'Mover', role: 'group' },
@@ -85,7 +94,7 @@ export function initWalk({ scene, home, button, onStart }) {
       bindAimPad(aimPad);
       for (const pad of [movePad, aimPad]) pad.addEventListener('contextmenu', (e) => e.preventDefault());
     }
-    return { root, hint, movePad, aimPad, view, crouch };
+    return { root, hint, movePad, aimPad, view, crouch, zoom: zoomBtn };
   }
   /** Texto del botón de la vista */
   function drawView() {
@@ -142,6 +151,8 @@ export function initWalk({ scene, home, button, onStart }) {
       document.addEventListener('pointerlockchange', onLock);
       document.addEventListener('mousemove', onMouse);
       canvas.addEventListener('click', relock);
+      canvas.addEventListener('mousedown', onZoomBtn);
+      addEventListener('mouseup', onZoomBtn);
       relock();
     }
     last = performance.now();
@@ -167,6 +178,9 @@ export function initWalk({ scene, home, button, onStart }) {
     document.removeEventListener('pointerlockchange', onLock);
     document.removeEventListener('mousemove', onMouse);
     canvas.removeEventListener('click', relock);
+    canvas.removeEventListener('mousedown', onZoomBtn);
+    removeEventListener('mouseup', onZoomBtn);
+    zoom(false);
     hadLock = false;
     if (document.pointerLockElement) document.exitPointerLock?.();
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
@@ -195,6 +209,18 @@ export function initWalk({ scene, home, button, onStart }) {
   function onLock() {
     if (document.pointerLockElement === canvas) hadLock = true;
     else if (hadLock && walk.active) { hadLock = false; requestExit(); } // Esc con el ratón capturado: salir
+  }
+  /** Zoom de la mira: mientras se mantiene apretado el botón derecho (PC) o la lupa (celular) */
+  function zoom(on) {
+    if (!walk.setZoom || walk.zoomed === on) return;
+    walk.setZoom(on);
+    ui?.root.classList.toggle('zooming', on);
+    ui?.zoom?.classList.toggle('on', on);
+  }
+  function onZoomBtn(e) {
+    if (e.button !== 2) return;
+    if (e.type === 'mousedown' && document.pointerLockElement !== canvas) return; // con el ratón suelto, el clic derecho no hace zoom
+    zoom(e.type === 'mousedown');
   }
   function onMouse(e) {
     if (document.pointerLockElement === canvas) walk.look(-e.movementX * MOUSE_SENS, -e.movementY * MOUSE_SENS);

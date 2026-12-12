@@ -13,6 +13,7 @@
      cambie la sala, que el echado no vuelva y que nadie use un alias ajeno.
    ========================================================================== */
 import { fbAuth, fbDb, aliasKey } from './fb.js';
+import { LEVELS } from './niveles.js';
 import { getAccount, getProfile, rankOf, ensureSession } from './cuenta.js';
 import { IS_MOBILE } from './device.js';
 
@@ -337,12 +338,18 @@ async function openRoom(id, me, { fresh }) {
       await D.update(D.ref(db), { [`echados/${id}/${uid}`]: true, [`salas/${id}/jugadores/${uid}`]: null });
       if (j) post({ tipo: 'echado', quien: j.alias });
     },
-    async addAI(bando) {
+    /** Suma una IA al bando, con su dificultad ('facil' | 'media' | 'dificil') */
+    async addAI(bando, nivel = 'media') {
       if (!room || room.admin !== me.uid || room.todos.length >= room.tamano * 2) return;
       const used = new Set(room.ia.map((x) => Number(x.uid.split('_')[2])));
       let n = 1;
       while (used.has(n)) n++;
-      await D.set(D.ref(db, `salas/${id}/ia/ia_${bando}_${n}`), { alias: `IA ${n}`, bando, orden: D.serverTimestamp() });
+      await D.set(D.ref(db, `salas/${id}/ia/ia_${bando}_${n}`), { alias: `IA ${n}`, bando, nivel: LEVELS.includes(nivel) ? nivel : 'media', orden: D.serverTimestamp() });
+    },
+    /** Cambia la dificultad de una IA (en la sala de espera) */
+    async setAILevel(uid, nivel) {
+      if (!room || room.admin !== me.uid || !LEVELS.includes(nivel) || !room.ia.some((x) => x.uid === uid)) return;
+      await D.set(D.ref(db, `salas/${id}/ia/${uid}/nivel`), nivel);
     },
     async removeAI(bando) {
       if (!room || room.admin !== me.uid) return;

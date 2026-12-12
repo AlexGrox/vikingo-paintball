@@ -13,11 +13,14 @@
 import { el, modal, toast, confirmDialog } from './ui.js';
 import { trackEvent } from './analytics.js';
 import { accountFlow, RANKS } from './cuenta.js';
+import { LEVELS, LEVEL_NAME } from './niveles.js';
 
 const FLAG = 'vp_amigos';
 const online = () => import('./online.js');
 let btn = null;
 let current = null; // { session, dlg } la sala abierta
+const EMOJIS = ['😀', '😂', '🤣', '😎', '😉', '😅', '😜', '🤔', '😬', '😱', '😡', '😭', '🥳', '😴', '😁', '👀',
+  '👍', '👎', '👏', '🙌', '💪', '🤝', '🙏', '✌️', '🔥', '💥', '🎯', '🏆', '🥇', '⚔️', '🛡️', '👑', '❤️', '💙', '🎨', '⏱️', '🍺', '🧉', '⚡', '💀'];
 let onGameStart = null; // (session, room) → la partida (netgame.js)
 
 const badge = (jer) => (RANKS.find((r) => r.name === jer) || RANKS[0]).icon;
@@ -216,12 +219,24 @@ export function openLobby({ join = null, resume = null } = {}) {
     const adminBar = el('div.room-admin');
     const chatList = el('ul.chat-list', { 'aria-live': 'polite' });
     const chatIn = el('input', { type: 'text', maxlength: 150, placeholder: 'Escribí un mensaje…', 'aria-label': 'Mensaje para la sala' });
-    const chatForm = el('form.chat-form', {}, chatIn, el('button.btn.small', { type: 'submit' }, 'Enviar'));
+    // emojis: un botón con caritas al lado de «Enviar» abre la lista; tocar uno lo pone en el mensaje
+    const emojiPanel = el('div.emoji-panel', { hidden: true, role: 'group', 'aria-label': 'Emojis' },
+      EMOJIS.map((em) => el('button', { type: 'button', 'aria-label': em, onclick: () => {
+        const at = chatIn.selectionStart ?? chatIn.value.length;
+        const next = chatIn.value.slice(0, at) + em + chatIn.value.slice(chatIn.selectionEnd ?? at);
+        if (next.length > 150) return;
+        chatIn.value = next;
+        chatIn.setSelectionRange?.(at + em.length, at + em.length);
+        if (!matchMedia('(pointer: coarse)').matches) chatIn.focus(); // en el celular no se abre el teclado
+      } }, em)));
+    const emojiBtn = el('button.btn.small.ghost.emoji-btn', { type: 'button', title: 'Emojis', 'aria-label': 'Emojis', 'aria-expanded': 'false',
+      onclick: () => { emojiPanel.hidden = !emojiPanel.hidden; emojiBtn.setAttribute('aria-expanded', String(!emojiPanel.hidden)); } }, '😀');
+    const chatForm = el('form.chat-form', {}, emojiPanel, chatIn, emojiBtn, el('button.btn.small', { type: 'submit' }, 'Enviar'));
     let lastSay = 0;
     chatForm.addEventListener('submit', (e) => {
       e.preventDefault();
       if (Date.now() - lastSay < 2000) { toast('Esperá un momento entre mensajes.', 'err', 1800); return; }
-      if (session.say(chatIn.value)) { lastSay = Date.now(); chatIn.value = ''; }
+      if (session.say(chatIn.value)) { lastSay = Date.now(); chatIn.value = ''; emojiPanel.hidden = true; emojiBtn.setAttribute('aria-expanded', 'false'); }
     });
     const invite = el('div.room-invite', {},
       el('button.btn.small.wa', { type: 'button', onclick: async () => {
@@ -259,13 +274,18 @@ export function openLobby({ join = null, resume = null } = {}) {
             ? el('button.btn.small', { type: 'button', onclick: () => session.setSide(side).catch(() => toast('No se pudo cambiar de bando.', 'err')) }, 'Unirme')
             : null,
           amAdmin && r.estado === 'espera' ? el('span.ia-tools', {},
-            el('button.btn.small.ghost', { type: 'button', title: 'Sumar un jugador de la computadora', disabled: full, onclick: () => session.addAI(side) }, '+ IA'),
+            el('button.btn.small.ghost', { type: 'button', title: 'Sumar un jugador de la computadora', disabled: full, onclick: () => pickLevel((nivel) => session.addAI(side, nivel).catch(() => toast('No se pudo sumar la IA.', 'err'))) }, '+ IA'),
             el('button.btn.small.ghost', { type: 'button', title: 'Quitar un jugador de la computadora', disabled: !r.ia.some((x) => x.bando === side), onclick: () => session.removeAI(side) }, '− IA')) : null,
         ].filter(Boolean));
         cols[side].replaceChildren(...r.todos.filter((j) => j.bando === side).map((j) => el('li.room-player' + (j.uid === me.uid ? '.me' : ''), {},
           el('span.rp-badge', { 'aria-hidden': 'true' }, j.ia ? '🤖' : badge(j.jerarquia)),
           el('span.rp-name', {}, j.alias, j.uid === r.admin ? el('span.crown', { title: 'Admin de la sala' }, ' 👑') : '', j.uid === me.uid ? el('small', {}, ' (vos)') : '',
             !j.ia && j.cel ? el('small.rp-dev', { title: 'Juega desde el celular' }, ' 📱') : ''),
+          // dificultad de cada IA: el admin la cambia mientras esperan; los demás la ven
+          j.ia ? (amAdmin && r.estado === 'espera'
+            ? el('select.rp-level', { 'aria-label': `Dificultad de ${j.alias}`, title: 'Dificultad', onchange: (e) => session.setAILevel(j.uid, e.target.value).catch(() => toast('No se pudo cambiar.', 'err')) },
+              LEVELS.map((l) => el('option', { value: l, selected: (j.nivel || 'media') === l }, LEVEL_NAME[l])))
+            : el('small.rp-level-tag.' + (j.nivel || 'media'), {}, LEVEL_NAME[j.nivel] || 'Media')) : null,
           amAdmin && !j.ia && j.uid !== me.uid && r.estado === 'espera'
             ? el('button.rp-kick', { type: 'button', title: `Echar a ${j.alias}`, 'aria-label': `Echar a ${j.alias}`, onclick: async () => {
               if (await confirmDialog(`${j.alias} sale de la sala y no puede volver a entrar.`, 'Echar')) session.kick(j.uid);
@@ -336,6 +356,16 @@ export function openLobby({ join = null, resume = null } = {}) {
       });
     });
   }
+}
+
+/** Pregunta la dificultad de la IA que se va a sumar */
+function pickLevel(onPick) {
+  modal({
+    title: 'Dificultad de la IA',
+    body: el('p.help', {}, 'Fácil: tarda en apuntar y tira de cerca. Media: como siempre. Difícil: tira de lejos y caminando, frena poco y no se regala en el campo rival.'),
+    actions: LEVELS.map((l) => ({ label: LEVEL_NAME[l], variant: l === 'media' ? '' : 'ghost', onClick: (cl) => { cl(); onPick(l); } })),
+    closeButton: true,
+  });
 }
 
 /** Sale de la sala abierta (si hay) */
