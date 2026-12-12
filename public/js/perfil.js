@@ -5,7 +5,7 @@
    van al registro (cuenta.js).
    ========================================================================== */
 import { el, modal } from './ui.js';
-import { getAccount, getProfile, loadProfile, saveProfile, logout, displayName, accountFlow, aliasField, rankOf } from './cuenta.js';
+import { getAccount, getProfile, loadProfile, saveProfile, logout, displayName, accountFlow, aliasField, rankOf, rankIcon } from './cuenta.js';
 import { trackEvent } from './analytics.js';
 import { TEAM_SIZE } from './device.js';
 
@@ -152,8 +152,8 @@ export function renderPerfil(b, ctx = {}) {
     const drawStats = (t) => {
       if (!t) { rank.replaceChildren(); stats.replaceChildren(el('p.help', {}, 'Cargando tus batallas…')); return; }
       const r = rankOf(t.puntos);
-      rank.replaceChildren(el('span.perfil-badge', { 'aria-hidden': 'true' }, r.icon), ' Jerarquía: ', el('strong', {}, r.name),
-        r.next ? el('span.help', {}, ` · te faltan ${fmtInt(r.next.from - (t.puntos || 0))} puntos para ${r.next.name} ${r.next.icon}`) : el('span.help', {}, ' · ¡la más alta!'));
+      rank.replaceChildren(el('span.perfil-badge', { 'aria-hidden': 'true' }, rankIcon(r)), ' Jerarquía: ', el('strong', {}, r.name),
+        r.next ? el('span.help', {}, ` · te faltan ${fmtInt(r.next.from - (t.puntos || 0))} puntos para ${r.next.name} `, rankIcon(r.next)) : el('span.help', {}, ' · ¡la más alta!'));
       const tile = (n, label) => el('div.perfil-stat' + (typeof n === 'string' ? '.text' : ''), {}, el('strong', {}, typeof n === 'string' ? n : fmtInt(n)), el('span', {}, label));
       stats.replaceChildren(...[
         tile(t.batallas, t.batallas === 1 ? 'batalla' : 'batallas'),

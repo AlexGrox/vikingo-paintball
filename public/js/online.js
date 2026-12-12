@@ -14,7 +14,7 @@
    ========================================================================== */
 import { fbAuth, fbDb, aliasKey } from './fb.js';
 import { LEVELS } from './niveles.js';
-import { getAccount, getProfile, rankOf, ensureSession } from './cuenta.js';
+import { getAccount, getProfile, rankOf, rankFind, ensureSession } from './cuenta.js';
 import { IS_MOBILE } from './device.js';
 
 export const SIZES = [3, 6];
@@ -53,7 +53,7 @@ export async function whoAmI() {
     uid: user.uid,
     alias: p.apodo,
     clave: aliasKey(p.apodo),
-    jerarquia: p.jerarquia || rankOf(p.totales?.puntos).name,
+    jerarquia: (p.totales ? rankOf(p.totales.puntos) : rankFind(p.jerarquia)).code, // el código (AP, VS, CB…)
     avatar: p.avatar ? JSON.stringify(p.avatar).slice(0, 600) : '',
   };
 }

@@ -12,7 +12,7 @@
    ========================================================================== */
 import { el, modal, toast, confirmDialog } from './ui.js';
 import { trackEvent } from './analytics.js';
-import { accountFlow, RANKS } from './cuenta.js';
+import { accountFlow, rankIcon } from './cuenta.js';
 import { LEVELS, LEVEL_NAME } from './niveles.js';
 
 const FLAG = 'vp_amigos';
@@ -23,7 +23,7 @@ const EMOJIS = ['😀', '😂', '🤣', '😎', '😉', '😅', '😜', '🤔', 
   '👍', '👎', '👏', '🙌', '💪', '🤝', '🙏', '✌️', '🔥', '💥', '🎯', '🏆', '🥇', '⚔️', '🛡️', '👑', '❤️', '💙', '🎨', '⏱️', '🍺', '🧉', '⚡', '💀'];
 let onGameStart = null; // (session, room) → la partida (netgame.js)
 
-const badge = (jer) => (RANKS.find((r) => r.name === jer) || RANKS[0]).icon;
+const badge = (jer) => rankIcon(jer); // insignia de la jerarquía
 const fmtClock = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 // la dirección se lee apenas carga el módulo: el enrutado de la página limpia la barra enseguida
@@ -108,7 +108,7 @@ export function openLobby({ join = null, resume = null } = {}) {
       return el('div.room-card' + (open ? '' : '.playing'), {},
         el('div.rc-main', {},
           el('strong.rc-name', {}, r.privada ? '🔒 ' : '', r.nombre),
-          el('span.rc-admin', {}, '👑 ', admin ? `${badge(admin.jerarquia)} ${admin.alias}` : ''),
+          el('span.rc-admin', {}, '👑 ', admin ? [badge(admin.jerarquia), ' ', admin.alias] : ''),
           el('span.rc-meta', {}, `${r.tamano} contra ${r.tamano}`)),
         el('div.rc-sides', {},
           el('span.rc-red', {}, `Rojo ${sideCount(r, 'rojo')}/${r.tamano}`),

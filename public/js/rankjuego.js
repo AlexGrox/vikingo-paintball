@@ -5,7 +5,7 @@
    alias, soldado en miniatura, puntos, ganadas, partidas y tiempo jugado. Nunca el correo.
    ========================================================================== */
 import { el } from './ui.js';
-import { gameRanking, RANKS, getAccount, getProfile } from './cuenta.js';
+import { gameRanking, rankIcon, getAccount, getProfile } from './cuenta.js';
 import { aliasKey } from './fb.js';
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -69,7 +69,7 @@ function render(r) {
   }
   const thumbs = [];
   const rows = r.filas.map((f) => {
-    const icon = (RANKS.find((x) => x.name === f.jerarquia) || RANKS[0]).icon;
+    const icon = rankIcon(f.jerarquia);
     const img = el('img.rk-thumb', { alt: '', width: 44, height: 44, loading: 'lazy', hidden: true });
     thumbs.push([img, f.avatar]);
     const me = mine && aliasKey(f.alias) === mine;

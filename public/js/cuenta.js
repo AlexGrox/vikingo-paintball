@@ -17,6 +17,7 @@
    ========================================================================== */
 import { store } from './store.js';
 import { el } from './ui.js';
+import { insigniaSvg } from './insignias.js';
 import { trackEvent } from './analytics.js';
 import { fbAuth, aliasKey, aliasProblem, aliasOwner, claimAlias, releaseAlias, TEST_API } from './fb.js';
 
@@ -97,15 +98,30 @@ export function logout() {
 }
 
 /* ---------- jerarquías (las mismas que calcula el registro: CONFIG.JERARQUIAS del Apps Script) ---------- */
+// jerarquías del Ejército Argentino (tropa y suboficiales); las mismas en el Apps Script (CONFIG.JERARQUIAS).
+// code: lo que se guarda en la sala en línea (reglas de Firebase) y elige la insignia (insignias.js)
 export const RANKS = [
-  { from: 0, name: 'Recluta', icon: '🌱' },
-  { from: 2000, name: 'Escudero', icon: '🛡️' },
-  { from: 6000, name: 'Guerrero', icon: '⚔️' },
-  { from: 15000, name: 'Berserker', icon: '🐻' },
-  { from: 30000, name: 'Huscarle', icon: '🪓' },
-  { from: 60000, name: 'Jarl', icon: '👑' },
-  { from: 120000, name: 'Rey Vikingo', icon: '🐉' },
+  { from: 0, code: 'AP', name: 'Aspirante' },
+  { from: 1000, code: 'VSEC', name: 'Soldado en comisión' },
+  { from: 3000, code: 'VS', name: 'Soldado de segunda' },
+  { from: 6000, code: 'VP', name: 'Soldado de primera' },
+  { from: 10000, code: 'CB', name: 'Cabo' },
+  { from: 16000, code: 'CI', name: 'Cabo primero' },
+  { from: 25000, code: 'SG', name: 'Sargento' },
+  { from: 38000, code: 'SI', name: 'Sargento primero' },
+  { from: 55000, code: 'SA', name: 'Sargento ayudante' },
+  { from: 80000, code: 'SP', name: 'Suboficial principal' },
+  { from: 120000, code: 'SM', name: 'Suboficial mayor' },
 ];
+/** La jerarquía por su código o su nombre (o la primera, si no se conoce) */
+export function rankFind(key) {
+  return RANKS.find((r) => r.code === key || r.name === key) || RANKS[0];
+}
+/** La insignia de una jerarquía (código, nombre o la jerarquía misma) para poner en la página */
+export function rankIcon(rank) {
+  const r = typeof rank === 'object' && rank ? rank : rankFind(rank);
+  return el('span.rank-ins', { title: r.name, 'aria-label': r.name, role: 'img', html: insigniaSvg(r.code) });
+}
 /** Jerarquía según los puntos: { from, name, icon, next } (next: la siguiente, o null) */
 export function rankOf(points) {
   let i = 0;

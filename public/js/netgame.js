@@ -22,7 +22,8 @@ import { loadSoldier, SOLDIER_HEIGHT } from './soldier.js';
 import { dressAvatar } from './avatar.js';
 import { makeArrow, UNIT_R, inBaseZone } from './squad.js';
 import { startOnlineGame, setOnlineScore, endOnlineGame, refreshTeamButton } from './team.js';
-import { battleStart, battleEnd, matchStart, matchEnd, getAccount, rankOf, RANKS } from './cuenta.js';
+import { battleStart, battleEnd, matchStart, matchEnd, getAccount, rankOf, rankFind, rankIcon } from './cuenta.js';
+import { insigniaUrl } from './insignias.js';
 import { fbDb } from './fb.js';
 import { serverNow, GAME_MS } from './online.js';
 
@@ -32,7 +33,7 @@ const DELAY = 150; // ms de retraso al mostrar a los demás (movimiento suave)
 const SHOT_FLUSH = 250; // los tiros se juntan y se mandan de a grupos (4 por segundo como mucho)
 const SIDE = { rojo: 'red', azul: 'blue' };
 const PAINT = ['#ff3b1f', '#ffd60a', '#27e36b', '#1e90ff', '#ff2d92', '#b45cff', '#ff8a00', '#00e5ff'];
-const badge = (jer) => (RANKS.find((r) => r.name === jer) || RANKS[0]).icon;
+const badge = (jer) => rankIcon(jer); // insignia de la jerarquía
 const r2 = (v) => Math.round(v * 100) / 100;
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
@@ -185,7 +186,7 @@ function addPuppet(g, W, j) {
     a: new THREE.Vector3(), b: new THREE.Vector3(), aim: new THREE.Vector3(), r: 0.34, alive: false,
   };
   p.arrow = team === 'blue' ? makeArrow(0x2f7bff, 0x0a2a66) : makeArrow(0xff3b2f, 0x5a0d08);
-  p.tag = nameTag(`${j.ia ? '🤖' : badge(j.jerarquia)} ${j.alias}`, team);
+  p.tag = j.ia ? nameTag(`🤖 ${j.alias}`, team) : nameTag(j.alias, team, insigniaUrl(rankFind(j.jerarquia).code));
   W.scene.add(p.arrow, p.tag);
   loadSoldier({ ally: team === 'red' || !j.ia, shadows: W.mobile ? 'body' : true }).then(async (s) => {
     if (current !== g) return;
@@ -236,12 +237,13 @@ function addPuppet(g, W, j) {
 }
 
 /** Cartel con la insignia y el alias, del color del equipo */
-function nameTag(text, team) {
+function nameTag(text, team, insignia = null) {
   const font = 'bold 48px system-ui, "Segoe UI Emoji", sans-serif';
   const c = document.createElement('canvas');
   let x = c.getContext('2d');
   x.font = font;
-  const w = Math.ceil(Math.min(600, x.measureText(text).width + 44));
+  const ins = insignia ? 92 : 0; // lugar para la insignia (a la izquierda del alias)
+  const w = Math.ceil(Math.min(600, x.measureText(text).width + 44 + ins));
   c.width = w + 8; c.height = 96; // el cartel justo del ancho del texto
   x = c.getContext('2d');
   x.font = font;
@@ -252,9 +254,14 @@ function nameTag(text, team) {
   x.fillStyle = '#fff';
   x.textAlign = 'center';
   x.textBaseline = 'middle';
-  x.fillText(text, c.width / 2, 50, w - 20);
+  x.fillText(text, c.width / 2 + ins / 2, 50, w - 20 - ins);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  if (insignia) {
+    const img = new Image();
+    img.onload = () => { x.drawImage(img, 20, 26, 84, 42); tex.needsUpdate = true; };
+    img.src = insignia;
+  }
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
   s.center.set(0.5, 0);
   s.userData.aspect = c.width / c.height;
@@ -578,7 +585,7 @@ function resultDialog(g, r, result, saved, amAdmin) {
   const red = g.score.red, blue = g.score.blue;
   const title = { ganado: '🏆 ¡Ganó tu equipo!', perdido: `Ganó el equipo ${g.side === 'red' ? 'azul' : 'rojo'}`, empate: '¡Empate!' }[result];
   const row = (j) => el('tr' + (j.uid === g.me.uid ? '.me' : ''), {},
-    el('td', {}, j.ia ? '🤖 ' : badge(j.jerarquia) + ' ', j.alias, j.uid === g.me.uid ? el('small', {}, ' (vos)') : ''),
+    el('td', {}, j.ia ? '🤖 ' : [badge(j.jerarquia), ' '], j.alias, j.uid === g.me.uid ? el('small', {}, ' (vos)') : ''),
     el('td.num', {}, String(g.kills[j.uid] || 0)), el('td.num', {}, String(g.deaths[j.uid] || 0)));
   const table = (bando) => el('div.net-res-side.' + (bando === 'rojo' ? 'red' : 'blue'), {},
     el('h4', {}, bando === 'rojo' ? `Rojo · ${red} bajas` : `Azul · ${blue} bajas`),
@@ -595,10 +602,10 @@ function resultDialog(g, r, result, saved, amAdmin) {
       `Llevás ${n(t.puntos)} puntos en total.`);
     const rk = rankOf(t.puntos);
     if (t.ascenso) {
-      promo.replaceChildren(el('p.rank-up', {}, el('span.rank-up-icon', { 'aria-hidden': 'true' }, rk.icon), ' ¡Ascendiste a ', el('strong', {}, t.ascenso), '!'));
+      promo.replaceChildren(el('p.rank-up', {}, el('span.rank-up-icon', { 'aria-hidden': 'true' }, rankIcon(rk)), ' ¡Ascendiste a ', el('strong', {}, t.ascenso), '!'));
       trackEvent('ascenso', { jerarquia: t.ascenso });
     } else if (t.siguiente) {
-      promo.replaceChildren(el('p.help', {}, `${rk.icon} Sos ${rk.name}: te faltan ${n(t.siguiente.faltan)} puntos para ${t.siguiente.nombre}.`));
+      promo.replaceChildren(el('p.help', {}, rankIcon(rk), ` Sos ${rk.name}: te faltan ${n(t.siguiente.faltan)} puntos para ${t.siguiente.nombre}.`));
     }
   });
   let leaveRoom = false;

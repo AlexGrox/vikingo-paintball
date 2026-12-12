@@ -18,7 +18,7 @@
 import { el, modal, toast } from './ui.js';
 import { trackEvent } from './analytics.js';
 import { floatMessage } from './screen-splats.js';
-import { accountPanel, getAccount, battleStart, battleEnd, loadProfile, matchStart, matchEnd, rankOf } from './cuenta.js';
+import { accountPanel, getAccount, battleStart, battleEnd, loadProfile, matchStart, matchEnd, rankOf, rankIcon, getProfile } from './cuenta.js';
 import { openAvatarDialog } from './perfil.js';
 import { TEAM_SIZE, IS_MOBILE } from './device.js';
 import { LEVELS, LEVEL_NAME } from './niveles.js';
@@ -434,7 +434,8 @@ function boardRows() {
   const st = game.stats || new Map();
   const of = (who) => st.get(who) || { kills: 0, deaths: 0 };
   const acc = getAccount();
-  const rows = { red: [{ name: acc?.alias || 'Vos', icon: '🎯', ...of('me'), me: true }], blue: [] };
+  const pts = getProfile()?.totales?.puntos;
+  const rows = { red: [{ name: acc?.alias || 'Vos', icon: pts != null ? rankIcon(rankOf(pts)) : '🎯', ...of('me'), me: true }], blue: [] };
   for (const u of scene()?.team?.squad?.playing() || []) rows[u.team]?.push({ name: `IA ${u.k + 1}`, icon: '🤖', ...of(u) });
   return rows;
 }
@@ -453,7 +454,7 @@ function showBoard(on) {
         el('h4', {}, `${t === 'red' ? 'Rojo' : 'Azul'} · ${game.score[t]} bajas`),
         el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Jugador'), el('th', {}, 'Bajas'), el('th', {}, 'Eliminado'))),
           el('tbody', {}, ...list.map((j) => el('tr' + (j.me ? '.me' : ''), {},
-            el('td', {}, j.icon ? j.icon + ' ' : '', j.name, j.me ? el('small', {}, ' (vos)') : ''), el('td', {}, String(j.kills)), el('td', {}, String(j.deaths)))))));
+            el('td', {}, j.icon ? [j.icon, ' '] : '', j.name, j.me ? el('small', {}, ' (vos)') : ''), el('td', {}, String(j.kills)), el('td', {}, String(j.deaths)))))));
     };
     board.replaceChildren(side('red'), side('blue'));
   };
@@ -544,10 +545,10 @@ function resultDialog(result, score, mine, saved) {
     );
     const rk = rankOf(t.puntos);
     if (t.ascenso) {
-      promo.replaceChildren(el('p.rank-up', {}, el('span.rank-up-icon', { 'aria-hidden': 'true' }, rk.icon), ' ¡Ascendiste a ', el('strong', {}, t.ascenso), '!'));
+      promo.replaceChildren(el('p.rank-up', {}, el('span.rank-up-icon', { 'aria-hidden': 'true' }, rankIcon(rk)), ' ¡Ascendiste a ', el('strong', {}, t.ascenso), '!'));
       trackEvent('ascenso', { jerarquia: t.ascenso });
     } else if (t.siguiente) {
-      promo.replaceChildren(el('p.help', {}, `${rk.icon} Sos ${rk.name}: te faltan ${n(t.siguiente.faltan)} puntos para ${t.siguiente.nombre}.`));
+      promo.replaceChildren(el('p.help', {}, rankIcon(rk), ` Sos ${rk.name}: te faltan ${n(t.siguiente.faltan)} puntos para ${t.siguiente.nombre}.`));
     }
   });
   modal({

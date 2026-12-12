@@ -85,7 +85,9 @@ const CONFIG = {
   FIREBASE_API_KEY: 'AIzaSyDT8oDtQ8NuWPX9PvuASXfLOnj2Mu8-SIc',
   FIREBASE_DB: 'https://vikingo-juego-en-linea-default-rtdb.firebaseio.com',
   // jerarquías según los puntos totales (de menor a mayor)
-  JERARQUIAS: [[0, 'Recluta'], [2000, 'Escudero'], [6000, 'Guerrero'], [15000, 'Berserker'], [30000, 'Huscarle'], [60000, 'Jarl'], [120000, 'Rey Vikingo']],
+  // jerarquías del Ejército Argentino (las mismas que RANKS en public/js/cuenta.js)
+  JERARQUIAS: [[0, 'Aspirante'], [1000, 'Soldado en comisión'], [3000, 'Soldado de segunda'], [6000, 'Soldado de primera'], [10000, 'Cabo'],
+    [16000, 'Cabo primero'], [25000, 'Sargento'], [38000, 'Sargento primero'], [55000, 'Sargento ayudante'], [80000, 'Suboficial principal'], [120000, 'Suboficial mayor']],
 };
 
 const COLUMNAS = ['Fecha', 'Código', 'E-mail', 'Premio', 'Vence', 'Aciertos', 'Segundos de juego', 'Dispositivo', 'Estado', 'Inicio de la partida', 'ID del dispositivo'];

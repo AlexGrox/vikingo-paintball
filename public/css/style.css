@@ -1289,3 +1289,7 @@ table.games-table td.num { text-align: right; font-variant-numeric: tabular-nums
   .net-res .battle-save { margin: 4px 0; font-size: 14px; }
   .net-res > .help { display: none; }
 }
+
+/* insignia de la jerarquía (insignias.js): del alto de la letra, el doble de ancha */
+.rank-ins { display: inline-block; width: 2em; height: 1em; vertical-align: -0.14em; line-height: 0; }
+.rank-ins svg { width: 100%; height: 100%; display: block; }

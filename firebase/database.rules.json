@@ -92,7 +92,7 @@
               ".validate": "newData.isString() && newData.val().length <= 16"
             },
             "jerarquia": {
-              ".validate": "newData.isString() && newData.val().matches(/^(Recluta|Escudero|Guerrero|Berserker|Huscarle|Jarl|Rey Vikingo)$/)"
+              ".validate": "newData.isString() && newData.val().matches(/^(AP|VSEC|VS|VP|CB|CI|SG|SI|SA|SP|SM)$/)"
             },
             "bando": {
               ".validate": "newData.isString() && newData.val().matches(/^(rojo|azul)$/)"
