@@ -712,10 +712,10 @@ function batallaFin(d) {
   const abandoned = !!d.abandonada;
   if (!abandoned && real < CONFIG.BATALLA_SEGUNDOS - 25) return { ok: false, error: 'La batalla duró menos de lo normal: no se guardó.' };
   const secs = int(d.segundos, Math.min(CONFIG.BATALLA_SEGUNDOS, Math.ceil(real) + 5));
-  // topes creíbles: el eliminado vuelve caminando a su bandera antes de poder caer de nuevo
-  // (en las pruebas, un equipo hace ~20-25 bajas en 5 minutos)
-  const teamMax = Math.ceil(secs / 6) + 2;  // 52 en una partida completa
-  const ownMax = Math.ceil(secs / 10) + 2;  // 32 en una partida completa
+  // topes creíbles: el eliminado vuelve caminando a su bandera antes de poder caer de nuevo. Con la IA en
+  // «Difícil» un equipo llega a ~70 bajas en 5 minutos y un buen jugador a ~35 (pruebas del 12/12/2026)
+  const teamMax = Math.ceil(secs / 3) + 2;  // 102 en una partida completa
+  const ownMax = Math.ceil(secs / 5) + 2;   // 62 en una partida completa
   const red = int(d.rojo, teamMax);
   const blue = int(d.azul, teamMax);
   const own = Math.min(int(d.propias, ownMax), red); // las propias son parte de las del equipo
