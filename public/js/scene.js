@@ -15,7 +15,7 @@ import { createAtmosphere, installCloudShadows, cloudUniforms, cloudOccludes } f
 import { mediaUrl } from './media.js';
 import { createDrum, DRUM_HEIGHT, createWoodBarrel, cardboardMaterial, thatchMaterial } from './props.js';
 import { createRunner, PAINT as RUNNER_PAINT } from './runners.js';
-import { createSquad, BASES, BASE_REACH, inBaseZone, FIELD } from './squad.js';
+import { createSquad, BASES, BASE_REACH, inBaseZone, FIELD, DIAMOND } from './squad.js';
 import { IS_MOBILE, TEAM_SIZE } from './device.js';
 import { buildHopper } from './hopper.js';
 import { dressFirstPerson, dressAvatar } from './avatar.js';
@@ -4187,6 +4187,17 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       /** Pausa: los jugadores de la computadora se quedan quietos y no tiran */
       setPaused(on) {
         team.paused = !!on;
+      },
+      /** Minimapa (minimap.js): lo fijo del campo, en metros (se dibuja una sola vez por partida) */
+      mapStatic() {
+        return { colliders, field: FIELD, diamond: DIAMOND, bases: BASES, reach: BASE_REACH, shop: { x: SHOP.x, z: SHOP.z } };
+      },
+      /** Minimapa: dónde estás, hacia dónde mirás y dónde están tus compañeros (los rivales no se ven) */
+      mapInfo() {
+        const allies = [];
+        for (const u of squad.playing()) if (u.team === team.side) allies.push({ x: u.x, z: u.z, alive: u.alive });
+        for (const p of teamApi.net?.allies?.() || []) allies.push(p);
+        return { x: WALK.x, z: WALK.z, yaw: WALK.yaw, side: team.side, out: team.playerOut, allies };
       },
       /** Hacia dónde está tu bandera (para el aviso mientras estás eliminado): metros y ángulo respecto
           de hacia donde mirás (0 = adelante, positivo = a la derecha) */

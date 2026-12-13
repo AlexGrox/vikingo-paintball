@@ -18,6 +18,8 @@
 import { el, modal, toast } from './ui.js';
 import { trackEvent } from './analytics.js';
 import { floatMessage } from './screen-splats.js';
+import { logEvent, who, clearEvents } from './eventlog.js';
+import { createMinimap } from './minimap.js';
 import { accountPanel, getAccount, battleStart, battleEnd, loadProfile, matchStart, matchEnd, rankOf, rankIcon, getProfile } from './cuenta.js';
 import { openAvatarDialog } from './perfil.js';
 import { TEAM_SIZE, IS_MOBILE } from './device.js';
@@ -41,6 +43,7 @@ let ammo = null; // termómetro de bolitas { root, fill, num }
 let emptyMsgAt = 0;
 let board = null; // tabla de bajas de cada jugador (Tab, o el botón 📋 en el celular)
 let boardT = 0;
+let minimap = null; // arriba a la izquierda: el campo desde arriba (minimap.js)
 let game = null; // { endAt, startedAt, timer, over, score: { red, blue }, mine, deaths, out, pausedAt, pausedTotal, tokenP }
 
 export function initTeam({ getScene, onStart, onEnd, onResume, navigate }) {
@@ -77,7 +80,8 @@ export function initTeam({ getScene, onStart, onEnd, onResume, navigate }) {
       el('div.am-tube', {}, fill, el('div.am-glass')), el('div.am-bulb', {}, num), el('div.am-label', {}, 'bolitas')),
     fill, num,
   };
-  document.querySelector('#hud').append(btn, hud, status, ammo.root, board);
+  minimap = createMinimap();
+  document.querySelector('#hud').append(btn, hud, status, ammo.root, board, minimap.el);
   refresh();
   return { requestExit: exitDialog };
 }
@@ -189,7 +193,9 @@ async function startGame(levels = savedLevels()) {
   hud.hidden = false;
   ammo.root.hidden = false;
   drawAmmo(s.team.ammo ?? 100);
+  minimap.start(s.team.mapStatic(), () => s.team.mapInfo());
   tick();
+  clearEvents();
   floatMessage('¡A jugar!');
 }
 
@@ -211,7 +217,9 @@ export async function startOnlineGame({ side, ai = null, slot = 0, endAt, levels
   hud.hidden = false;
   ammo.root.hidden = false;
   drawAmmo(s.team.ammo ?? 100);
+  minimap.start(s.team.mapStatic(), () => s.team.mapInfo());
   tick();
+  clearEvents();
   floatMessage('¡A jugar!');
   return true;
 }
@@ -387,23 +395,21 @@ function onEvent(type, data = {}) {
   if (type === 'out') {
     tally(data.byPlayer ? 'me' : data.shooter, data.unit);
     game.score[data.by]++;
-    if (data.team === 'blue') {
-      if (data.byPlayer) game.mine++;
-      floatMessage(data.byPlayer ? '¡Baja!' : '¡Baja de un compañero!');
-    } else {
-      floatMessage('¡Eliminaron a un compañero!');
-    }
+    if (data.byPlayer) game.mine++;
+    const victim = who(aiName(data.unit), data.team);
+    if (data.byPlayer) logEvent(['¡Baja! Eliminaste a ', victim], 'good');
+    else logEvent([who(aiName(data.shooter), data.by), ' eliminó a ', victim]);
   } else if (type === 'player-out') {
     tally(data.unit, 'me');
     game.score.blue++;
     game.deaths++;
     game.out = true;
-    floatMessage('¡Te dieron! Volvé a tu bandera');
+    logEvent([who(aiName(data.unit), 'blue'), ' te eliminó · volvé a tu bandera'], 'bad');
   } else if (type === 'player-back') {
     game.out = false;
-    floatMessage('¡Recuperaste la vida!');
-  } else if (type === 'back' && data.team === 'red') {
-    floatMessage('Un compañero volvió al juego');
+    logEvent('¡Recuperaste la vida!', 'good');
+  } else if (type === 'back' && data.team === 'red') { // (solo los de tu equipo)
+    logEvent([who(aiName(data.unit), data.team), ' volvió al juego']);
   } else if (type === 'ammo') {
     drawAmmo(data.left);
     return; // una por bolita: no hace falta redibujar el contador
@@ -419,6 +425,9 @@ function onEvent(type, data = {}) {
   }
   tick();
 }
+
+/** Nombre de un jugador de la computadora (el mismo de la tabla de bajas) */
+const aiName = (u) => (u ? `IA ${u.k + 1}` : 'La IA');
 
 /** Partida contra la computadora: suma la baja al que tiró y al eliminado (unidades de la escena o 'me') */
 function tally(by, victim) {
@@ -443,7 +452,6 @@ function boardRows() {
 /** Muestra (o esconde) la tabla de bajas; mientras se ve, se actualiza sola */
 function showBoard(on) {
   clearInterval(boardT);
-  document.body.classList.toggle('board-open', !!(on && game)); // los cartelitos («¡Baja!») no tapan la tabla
   if (!on || !game) { board.hidden = true; return; }
   const draw = () => {
     if (!game) { showBoard(false); return; }
@@ -466,8 +474,7 @@ function showBoard(on) {
 /** En línea: la escena avisa lo tuyo (las bajas las cuenta netgame.js con lo que avisan todos) */
 function onlineEvent(type, data) {
   if (type === 'player-out') {
-    game.out = true;
-    floatMessage(`¡Te dieron! Volvé a tu bandera`);
+    game.out = true; // (el aviso, con quién te eliminó, lo da netgame.js cuando llega la baja)
   } else if (type === 'player-back') {
     game.out = false;
     floatMessage('¡Recuperaste la vida!');
@@ -517,6 +524,7 @@ function end() {
   hud.hidden = true;
   status.hidden = true;
   ammo.root.hidden = true;
+  minimap.stop();
   if (s?.team) {
     s.team.onEvent = null;
     s.team.stop();

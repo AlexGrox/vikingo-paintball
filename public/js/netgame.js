@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { el, modal } from './ui.js';
 import { floatMessage } from './screen-splats.js';
+import { logEvent, who } from './eventlog.js';
 import { trackEvent } from './analytics.js';
 import { loadSoldier, SOLDIER_HEIGHT } from './soldier.js';
 import { dressAvatar } from './avatar.js';
@@ -131,6 +132,7 @@ export async function startNetGame({ session, room, done, getScene, dismissWelco
   // enganches en la escena: los demás se ven, se chocan y se les puede pegar
   scene.team.net = {
     bodies: () => [...g.puppets.values()].filter((p) => p.shown).map((p) => ({ x: p.x, z: p.z, r: UNIT_R })),
+    allies: () => [...g.puppets.values()].filter((p) => p.shown && p.team === g.side).map((p) => ({ x: p.x, z: p.z, alive: p.alive })), // (minimapa)
     hitTest: (ray) => hitPuppets(g, (p) => p.rayHit(ray)),
     segmentHit: (from, to) => hitPuppets(g, (p) => p.segHit(from, to)),
     onHit: (h) => {
@@ -455,12 +457,16 @@ function onNetEvent(g, key, ev) {
     g.kills[ev.por] = (g.kills[ev.por] || 0) + 1;
     g.deaths[ev.de] = (g.deaths[ev.de] || 0) + 1;
     if (g.started && !g.over) {
-      if (ev.por === me) floatMessage('¡Baja!');
-      else if (ev.de !== me && g.sides[ev.de] === g.side) floatMessage(`¡Eliminaron a ${g.names[ev.de] || 'un compañero'}!`);
+      // historial: quién eliminó a quién (con el color de su equipo)
+      const name = (uid) => who(g.names[uid] || 'Alguien', g.sides[uid] || (by === 'red' ? 'blue' : 'red'));
+      if (ev.por === me) logEvent(['¡Baja! Eliminaste a ', name(ev.de)], 'good');
+      else if (ev.de === me) logEvent([name(ev.por), ' te eliminó · volvé a tu bandera'], 'bad');
+      else logEvent([name(ev.por), ' eliminó a ', name(ev.de)]);
     }
     applyScore(g);
   } else if (ev.tipo === 'vuelta') {
     g.outNow.delete(ev.de);
+    if (g.started && !g.over && ev.de !== me && g.sides[ev.de] === g.side) logEvent([who(g.names[ev.de] || 'Alguien', g.sides[ev.de]), ' volvió al juego']);
   }
 }
 

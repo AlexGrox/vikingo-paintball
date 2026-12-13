@@ -349,31 +349,44 @@ body.in-section .welcome, #home.no-webgl .welcome { display: none; }
 .widget-map iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .widget-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 
-/* ---------------- «¡Baja!» ---------------- */
-.float-msg {
-  position: fixed; left: 50%; top: 50%; z-index: 7; pointer-events: none; white-space: nowrap;
-  font-family: var(--font-display); font-size: clamp(42px, 7vw, 86px); line-height: 1; color: #ffd34d;
-  /* contorno negro (trazo + sombras en 8 direcciones de respaldo) para leerlo sobre carteles y cielo claro */
-  -webkit-text-stroke: 0.05em #000; paint-order: stroke fill;
-  text-shadow:
-    -0.045em -0.045em 0 #000, 0.045em -0.045em 0 #000, -0.045em 0.045em 0 #000, 0.045em 0.045em 0 #000,
-    0 -0.06em 0 #000, 0 0.06em 0 #000, -0.06em 0 0 #000, 0.06em 0 0 #000,
-    0 0.1em 0.2em rgba(0, 0, 0, .75);
-  opacity: 0;
-  animation: float-up 1.9s cubic-bezier(.2, .7, .3, 1) forwards;
+/* ---------------- historial de eventos (eventlog.js): abajo a la izquierda; en el celular, arriba a la derecha ---------------- */
+#event-log {
+  position: fixed; z-index: 7; pointer-events: none;
+  left: max(16px, env(safe-area-inset-left)); bottom: max(52px, calc(env(safe-area-inset-bottom) + 40px));
+  width: min(440px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  font-family: var(--font-ui); font-size: 16px; line-height: 1.25; color: #fff6df;
 }
-@keyframes float-up {
-  0% { opacity: 0; transform: translate(-50%, -20%) scale(.6); }
-  10% { opacity: 1; transform: translate(-50%, -55%) scale(1.12); }
-  22% { opacity: 1; transform: translate(-50%, -100%) scale(1); }
-  100% { opacity: 0; transform: translate(-50%, -380%) scale(1); }
+.ev-line {
+  max-width: 100%; padding: 4px 10px; border-radius: 8px; background: rgba(12, 9, 5, .62); border-left: 3px solid rgba(255, 255, 255, .35);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .8); backdrop-filter: blur(2px); animation: ev-in .25s ease-out; transition: opacity 1s;
 }
-body.in-section .float-msg { display: none; }
-/* Con «reducir movimiento» (Windows sin efectos de animación) la regla general acorta toda animación a 0,01 ms: el
-   mensaje sube igual (pedido del dueño: quieto en el centro se encimaba con el siguiente y no se leía) */
-@media (prefers-reduced-motion: reduce) {
-  .float-msg { animation-duration: 1.9s !important; }
+.ev-line.good { border-left-color: #ffd34d; color: #ffe08a; font-weight: 700; }
+.ev-line.bad { border-left-color: #ff5a48; color: #ffb3a8; font-weight: 700; }
+.ev-line.gone { opacity: 0; }
+.ev-name::before { content: '●'; margin-right: 3px; font-size: .8em; vertical-align: .08em; }
+.ev-name.red { color: #ff8a7a; }
+.ev-name.blue { color: #8ab8ff; }
+@keyframes ev-in { from { opacity: 0; transform: translateX(-12px); } }
+body.in-section #event-log { display: none; }
+@media (pointer: coarse) {
+  #event-log {
+    left: auto; bottom: auto; right: max(12px, env(safe-area-inset-right)); top: calc(max(14px, env(safe-area-inset-top)) + 46px);
+    width: min(300px, 44vw); align-items: flex-end; gap: 3px; font-size: 12px;
+  }
+  .ev-line { padding: 3px 8px; border-left: 0; border-right: 3px solid rgba(255, 255, 255, .35); }
+  .ev-line.good { border-right-color: #ffd34d; }
+  .ev-line.bad { border-right-color: #ff5a48; }
 }
+/* (con «reducir movimiento» de Windows los renglones igual se desvanecen) */
+@media (prefers-reduced-motion: reduce) { .ev-line { transition-duration: 1s !important; } }
+
+/* ---------------- minimapa (minimap.js): arriba a la izquierda, debajo del botón de la vista ---------------- */
+#minimap {
+  position: absolute; left: max(14px, env(safe-area-inset-left)); top: calc(max(14px, env(safe-area-inset-top)) + 50px);
+  width: 170px; height: 170px; border-radius: 50%; pointer-events: none; filter: drop-shadow(0 4px 12px rgba(0, 0, 0, .45));
+}
+#minimap[hidden], body.in-section #minimap { display: none; }
+@media (pointer: coarse) { #minimap { width: 112px; height: 112px; top: calc(max(10px, env(safe-area-inset-top)) + 46px); } }
 
 /* ---------------- Juego «Jugar por un Voucher» ---------------- */
 #voucher-btn, #team-btn {
@@ -436,7 +449,6 @@ body.walking #team-btn::after { display: none; }
   font-family: var(--font-ui); text-shadow: 0 1px 3px rgba(0, 0, 0, .7);
 }
 #score-board[hidden] { display: none; }
-body.board-open .float-msg { visibility: hidden; }
 #score-board h4 { margin: 0 0 6px; letter-spacing: .06em; text-transform: uppercase; font-size: 16px; }
 #score-board .red h4 { color: #ff9a8a; }
 #score-board .blue h4 { color: #9cc4ff; }
