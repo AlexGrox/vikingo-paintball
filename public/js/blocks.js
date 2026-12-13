@@ -416,7 +416,16 @@ export const BLOCK_TYPES = {
       const wrap = el('div.table-wrap', {}, table);
       if (!ctx.editing) return wrap;
       return el('div', {}, wrap, el('div.edit-row', {},
-        btn('+ Fila', () => { b.rows.push(b.headers.map((_, i) => (i === 0 && podium ? String(b.rows.length + 1) : ''))); ctx.changed(); ctx.rerender(); }),
+        // ranking (con columna de puestos): la fila nueva va arriba de todo (el último que jugó), toma el puesto 1 y los
+        // demás bajan uno. Las demás tablas (precios, horarios…) la suman al final, como siempre
+        btn('+ Fila', () => {
+          const pos = podium || /^(#|pos|posición|puesto)$/i.test(String(b.headers[0]).trim());
+          if (pos) {
+            b.rows.forEach((r) => { if (/^\d+$/.test(String(r[0]).trim())) r[0] = String(Number(r[0]) + 1); });
+            b.rows.unshift(b.headers.map((_, i) => (i === 0 ? '1' : '')));
+          } else b.rows.push(b.headers.map(() => ''));
+          ctx.changed(); ctx.rerender();
+        }),
         btn('+ Columna', () => { b.headers.push('Columna'); b.rows.forEach((r) => r.push('')); ctx.changed(); ctx.rerender(); }, 'ghost'),
         btn('Pegar desde Excel', async () => {
           const r = await formDialog({
