@@ -32,6 +32,55 @@ const AMMO_MAX = 100;
 const AMMO_REFILL = 50; // bolitas por segundo mientras recargás
 const AMMO_LOW = 15; // con las 100 llenas no se puede volver a recargar hasta que queden estas o menos
 const SHOP_REACH = 1.1; // metros por delante del mostrador (además de lo que ocupa el cuerpo del jugador)
+/* Cabaña (Reservas): se puede entrar. Paredes de troncos con ventanas para tirar y dos puertas (adelante, hacia el
+   campo, y atrás). Medidas en metros, en coordenadas de la casa: x a lo largo, z hacia el frente, y desde el piso.
+   Huecos de cada pared: [desde, hasta] a lo largo de la pared (adelante y atrás: x; costados: z). */
+const CABIN_HOUSE = {
+  L: 8, D: 4.6, H: 2.4, base: 0.25, T: 0.2, // largo, ancho, alto de las paredes, alto del piso, grosor
+  door: 2.0, // alto de las puertas
+  win: [0.95, 1.75], // ventanas: desde y hasta qué altura del piso (de pie se tira por la ventana; agachado, la pared te cubre)
+  doors: { front: [[0.2, 1.2]], back: [[-2.65, -1.45]] }, // la de adelante, al lado del poste del cartel
+  windows: { front: [[-3.1, -2.1], [2.1, 3.1]], back: [[-0.5, 0.5], [2.1, 3.1]], left: [[-0.55, 0.55]], right: [[-0.55, 0.55]] },
+  porch: { hx: 4.5, z0: -2.7, z1: 3.7 }, // tarima (el piso): se pisa a la altura de base
+};
+/** Piezas de las paredes de la cabaña (sin los huecos), en coordenadas de la casa: { x, y, z, w, h, d, low }
+ *  (centro y medidas; low: arranca en el piso, es lo que frena al caminar) */
+function cabinWalls() {
+  const { L, D, H, T, door, win, doors, windows } = CABIN_HOUSE;
+  const out = [];
+  const walls = [
+    { key: 'front', len: L, at: (u, w) => ({ x: u, z: D / 2 - T / 2, w, d: T }) },
+    { key: 'back', len: L, at: (u, w) => ({ x: u, z: -(D / 2 - T / 2), w, d: T }) },
+    { key: 'left', len: D - 2 * T, at: (u, w) => ({ x: -(L / 2 - T / 2), z: u, w: T, d: w }) },
+    { key: 'right', len: D - 2 * T, at: (u, w) => ({ x: L / 2 - T / 2, z: u, w: T, d: w }) },
+  ];
+  for (const wall of walls) {
+    const ds = doors[wall.key] || [], ws = windows[wall.key] || [];
+    const cuts = [...new Set([-wall.len / 2, wall.len / 2, ...ds.flat(), ...ws.flat()])].sort((a, b) => a - b);
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const a = cuts[i], b = cuts[i + 1], mid = (a + b) / 2;
+      const inDoor = ds.some(([p, q]) => mid > p && mid < q), inWin = ws.some(([p, q]) => mid > p && mid < q);
+      // tramos de alto: pared entera, arriba de la puerta, o abajo y arriba de la ventana
+      const spans = inDoor ? [[door, H]] : inWin ? [[0, win[0]], [win[1], H]] : [[0, H]];
+      for (const [y0, y1] of spans) out.push({ ...wall.at(mid, b - a), y: (y0 + y1) / 2, h: y1 - y0, low: y0 === 0 });
+    }
+  }
+  return out;
+}
+/** Cuánto más alto que el terreno se pisa en (x, z): la tarima de la cabaña (con 25 cm de rampa en el borde) */
+function cabinFloor(x, z) {
+  const st = STATIONS.reservas, c = Math.cos(st.rot), s = Math.sin(st.rot);
+  const dx = x - st.prop[0], dz = z - st.prop[1];
+  const lx = dx * c - dz * s, lz = dx * s + dz * c;
+  const P = CABIN_HOUSE.porch;
+  const inside = Math.min(P.hx - Math.abs(lx), lz - P.z0, P.z1 - lz); // metros hasta el borde (positivo adentro)
+  if (inside <= -0.25) return 0;
+  const k = Math.min(1, (inside + 0.25) / 0.25);
+  return CABIN_HOUSE.base * k * k * (3 - 2 * k);
+}
+/** Altura a la que se para un jugador: el terreno, o la tarima de la cabaña */
+const standHeight = (x, z) => terrainHeight(x, z) + cabinFloor(x, z);
+
 // segundo frasco de bolitas: en la mesa de la cabaña (Reservas), en coordenadas de la casa (x a lo largo, z hacia el
 // frente). La casa frena al jugador a 4,8 m de su centro (más su cuerpo): se recarga parado delante de la mesa
 const CABIN_JAR = { x: 1.75, z: 3.55 };
@@ -1614,11 +1663,35 @@ function buildStations({ scene, woodMat, logMat, solid }) {
   /* ---------- RESERVAS: casa larga vikinga ---------- */
   {
     const g = new THREE.Group();
-    const L = 8, D = 4.6, H = 2.4, base = 0.25, top = base + H;
+    const { L, D, H, base } = CABIN_HOUSE, top = base + H;
     const thatch = thatchMaterial(); // paja en hileras con relieve
     const dark = new THREE.MeshStandardMaterial({ color: 0x2a1c12, roughness: 0.9 });
     add(g, new THREE.BoxGeometry(L + 1, base, D + 1.8), woodMat, 0, base / 2, 0.5);
-    add(g, new THREE.BoxGeometry(L, H, D), logMat, 0, base + H / 2, 0);
+    // paredes de troncos con las ventanas y las puertas (por dentro se ve la misma madera). La textura se reparte
+    // según el tamaño real de cada pieza, para que los troncos sigan de una pieza a la otra
+    for (const p of cabinWalls()) {
+      const geo = new THREE.BoxGeometry(p.w, p.h, p.d).translate(p.x, base + p.y, p.z);
+      const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i) - base, z = pos.getZ(i);
+        if (Math.abs(nor.getY(i)) > 0.5) uv.setXY(i, x / L, z / L);
+        else uv.setXY(i, (Math.abs(nor.getZ(i)) > 0.5 ? x : z) / L, y / H);
+      }
+      add(g, geo, logMat, 0, 0, 0);
+    }
+    // marcos de las ventanas: alféizar y dintel de tabla
+    const winMat = woodMat;
+    for (const [key, list] of Object.entries(CABIN_HOUSE.windows)) {
+      for (const [a, b] of list) {
+        const mid = (a + b) / 2, w = b - a + 0.16;
+        for (const y of CABIN_HOUSE.win) {
+          const along = key === 'front' || key === 'back';
+          const off = key === 'front' ? D / 2 : key === 'back' ? -D / 2 : key === 'left' ? -L / 2 : L / 2;
+          add(g, along ? new THREE.BoxGeometry(w, 0.07, CABIN_HOUSE.T + 0.12) : new THREE.BoxGeometry(CABIN_HOUSE.T + 0.12, 0.07, w), winMat,
+            along ? mid : off - Math.sign(off) * CABIN_HOUSE.T / 2, base + y, along ? off - Math.sign(off) * CABIN_HOUSE.T / 2 : mid);
+        }
+      }
+    }
     const ang = Math.atan(1.6 / 2.7);
     for (const s of [-1, 1]) {
       const r = add(g, new THREE.BoxGeometry(L + 0.8, 0.22, 3.2), thatch, 0, top + 0.8, s * 1.35);
@@ -1636,14 +1709,20 @@ function buildStations({ scene, woodMat, logMat, solid }) {
         beam.rotation.x = k * 0.62;
       }
     }
-    add(g, new THREE.BoxGeometry(1.3, 2.0, 0.1), dark, 0, base + 1, D / 2 + 0.02);
-    add(g, new THREE.BoxGeometry(1.6, 0.14, 0.16), woodMat, 0, base + 2.05, D / 2 + 0.05);
-    const glow = new THREE.MeshStandardMaterial({ color: 0x3a220c, emissive: 0xffa040, emissiveIntensity: 0.9 });
-    for (const x of [-2.6, 2.6]) add(g, new THREE.BoxGeometry(0.8, 0.55, 0.06), glow, x, base + 1.4, D / 2 + 0.02);
+    // dinteles de las dos puertas y marcos oscuros a los costados, para que se vean desde lejos
+    add(g, new THREE.BoxGeometry(1.4, 0.14, 0.16), woodMat, 0.7, base + 2.05, D / 2 + 0.05);
+    add(g, new THREE.BoxGeometry(1.6, 0.14, 0.16), woodMat, -2.05, base + 2.05, -D / 2 - 0.05);
+    for (const [key, side] of [['front', 1], ['back', -1]]) {
+      for (const [a, b] of CABIN_HOUSE.doors[key]) {
+        for (const x of [a - 0.05, b + 0.05]) {
+          add(g, new THREE.BoxGeometry(0.1, CABIN_HOUSE.door, CABIN_HOUSE.T + 0.08), dark, x, base + CABIN_HOUSE.door / 2, side * (D / 2 - CABIN_HOUSE.T / 2));
+        }
+      }
+    }
     // escudos en la fachada
     const shieldMats = [0x8e1b12, 0x1f4f7a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 }));
     const boss = new THREE.MeshStandardMaterial({ color: 0x777777, metalness: 0.9, roughness: 0.4 });
-    [-1.45, 1.45].forEach((x, i) => {
+    [-1.45, 1.65].forEach((x, i) => {
       add(g, new THREE.CylinderGeometry(0.42, 0.42, 0.05, 24).rotateX(Math.PI / 2), shieldMats[i], x, base + 1.55, D / 2 + 0.05);
       add(g, new THREE.SphereGeometry(0.09, 12, 8), boss, x, base + 1.55, D / 2 + 0.09);
     });
@@ -2453,7 +2532,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     camera,
     colliders,
     solids,
-    groundHeight: terrainHeight,
+    groundHeight: standHeight,
     shadows: QUALITY.mobile ? 'body' : true, // en el celular, sombra liviana (solo el cuerpo)
     onSolidHit: (hit, dir, color) => paintHit(hit, dir, color, false),
     onBurst: (point, normal, color) => burst(point, normal, color),
@@ -2637,7 +2716,23 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const towerBlock = []; // la planta de la torre y de la escalera (se rehace en layout: cambia con el ancho de la pantalla)
   for (const b of [BASES.red, BASES.blue]) colliders.push({ x: b.x, z: b.z, r: 0.25 }); // mástiles de las banderas
   colliders.push({ x: -2.1, z: -26.6, r: 0.3 }, { x: 2.1, z: -26.6, r: 0.3 }); // postes del cartel de Juegos
-  colliders.push({ x: STATIONS.reservas.prop[0], z: STATIONS.reservas.prop[1], r: 4.8 }); // casa larga
+  {
+    // cabaña: se entra por las puertas (las paredes frenan, también debajo de las ventanas); afuera, la mesa del
+    // frasco, los dos barriles y los postes del cartel
+    const st = STATIONS.reservas, c = Math.cos(st.rot), s = Math.sin(st.rot);
+    const world = (lx, lz) => ({ x: st.prop[0] + lx * c + lz * s, z: st.prop[1] - lx * s + lz * c });
+    for (const p of cabinWalls()) {
+      if (!p.low) continue;
+      const w = world(p.x, p.z);
+      colliders.push(...boxColliders(w.x, w.z, p.w / 2, p.d / 2, st.rot, 0.25));
+    }
+    const tz = CABIN_HOUSE.D / 2 + 1.25;
+    const t = world(2.3, tz);
+    colliders.push(...boxColliders(t.x, t.z, 0.85, 0.4, st.rot, 0.4)); // mesa
+    for (const [lx, lz, r] of [[-2.7, CABIN_HOUSE.D / 2 + 1.1, 0.36], [-3.4, CABIN_HOUSE.D / 2 + 0.6, 0.36], [-2.4, CABIN_HOUSE.D / 2 + 1.9, 0.12], [0, CABIN_HOUSE.D / 2 + 1.9, 0.12]]) {
+      colliders.push({ ...world(lx, lz), r }); // barriles y postes del cartel
+    }
+  }
   {
     // puesto de mercado con su forma real: mostrador, pared de atrás, los cuatro postes y las cajas de cartón. Se puede
     // llegar caminando hasta pegado al mostrador para recargar bolitas y meterse por los costados al hueco entre el
@@ -3297,7 +3392,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const body = { a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0.34, aim: new THREE.Vector3() };
   function playerBody() {
     if (tpOn()) {
-      const g = terrainHeight(WALK.x, WALK.z), k = VIEW.crouchK;
+      const g = standHeight(WALK.x, WALK.z), k = VIEW.crouchK;
       const j = JUMP.y - JUMP.dip;
       body.a.set(WALK.x, g + 0.4 + j, WALK.z);
       body.b.set(WALK.x, g + 1.45 - 0.75 * k + j, WALK.z);
@@ -3337,7 +3432,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     if (me.holder) me.holder.visible = show;
     if (!show) return;
     const s = me.s;
-    const g = terrainHeight(WALK.x, WALK.z);
+    const g = standHeight(WALK.x, WALK.z);
     // velocidad suavizada: la medida cuadro a cuadro salta al rozar tachos y tarimas, y cambiaba de pose sin parar
     me.spd += (WALK.speed - me.spd) * Math.min(1, dt * 6);
     const speed = me.spd;
@@ -3449,7 +3544,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     WALK.z = z;
     WALK.speed = speed < 0.05 ? 0 : speed;
     WALK.bob += speed * dt * 2.3; // balanceo de pasos según lo recorrido
-    const g = terrainHeight(x, z);
+    const g = standHeight(x, z);
     camera.quaternion.setFromEuler(walkEuler.set(WALK.pitch, WALK.yaw, 0, 'YXZ'));
     if (VIEW.mode !== 'tp') {
       const bob = JUMP.t >= 0 ? 0 : Math.sin(WALK.bob) * 0.028 * Math.min(1, speed / 2);
@@ -3469,7 +3564,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const block = tpRay.intersectObjects(solids, false)[0];
     if (block) len = Math.max(TP.minDist, block.distance - 0.25);
     camera.position.copy(from).addScaledVector(tpDir, len);
-    camera.position.y = Math.max(camera.position.y, terrainHeight(camera.position.x, camera.position.z) + 0.3);
+    camera.position.y = Math.max(camera.position.y, standHeight(camera.position.x, camera.position.z) + 0.3);
     VIEW.camDist = camera.position.distanceTo(tpHead);
   }
   function startWalk() {
@@ -4170,7 +4265,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     /** Recorrer el campo a pie (ver «modo caminar» arriba) */
     walk: walkApi,
     /** Para el juego en línea (netgame.js): la escena 3D, la cámara y la altura del terreno */
-    world: { scene, camera, groundHeight: terrainHeight, mobile: !!QUALITY.mobile },
+    world: { scene, camera, groundHeight: standHeight, mobile: !!QUALITY.mobile },
     /** Juego en equipo: arranca y termina a los jugadores de la computadora; onEvent avisa las bajas */
     team: Object.assign(teamApi, {
       /** side: tu equipo ('red' o 'blue', en línea); ai: cuántos de la computadora juegan de cada equipo ({ red, blue }) */
