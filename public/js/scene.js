@@ -7,7 +7,6 @@
    ========================================================================== */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { toCreasedNormals, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
@@ -45,9 +44,9 @@ const HOME_PITCH = THREE.MathUtils.degToRad(9); // inclinación hacia arriba en 
    Además, la resolución se ajusta sola si los fotogramas por segundo bajan (ver frame()). */
 export const QUALITY = IS_MOBILE
   ? { mobile: true, pixelRatio: 1.5, minPixelRatio: 1, antialias: true, shadowSize: 1024, softShadows: false,
-      shadowEvery: 3, rays: 20, pointLights: false, aniso: 4, stationHalfRate: true, spawnTries: 4, grass: 1500 }
+      shadowEvery: 3, rays: 20, aniso: 4, stationHalfRate: true, spawnTries: 4, grass: 1500 }
   : { mobile: false, pixelRatio: 2, minPixelRatio: 1, antialias: true, shadowSize: 2048, softShadows: true,
-      shadowEvery: 2, rays: 42, pointLights: true, aniso: 16, stationHalfRate: false, spawnTries: 10, grass: 6000 };
+      shadowEvery: 2, rays: 42, aniso: 16, stationHalfRate: false, spawnTries: 10, grass: 6000 };
 // Fondo fotográfico del escenario (public/img/fondo-pinos.webp: pinar con cielo, foto de Pexels 22504409 con el cielo
 // prolongado hacia arriba —espejo suavizado y más azul— para que, al mirar hacia arriba al caminar, no se vea el borde de la foto)
 const BACKDROP = {
@@ -1307,6 +1306,8 @@ const TREE_GLB = 'models/arbol/arbol.glb';
 const TREES = { desktop: 22, mobile: 14, ring: 31, spread: 5, scale: [0.6, 0.85], light: 1.35, height: 19.7, sway: 0.8 };
 // cerco de pasto alto en el borde del campo (justo afuera de donde se puede caminar): en filas (cuántas en PC y en
 // celular), una mata cada `gap` metros; deja abierta la entrada al Ranking
+// fuerza de los reflejos y de la luz ambiente que da el cielo (ver «Reflejos y luz ambiente» en createScene)
+const ENV_INTENSITY = 1;
 const HEDGE_TEX = 'models/pasto/pasto.webp';
 // césped del suelo: foto de Vecteezy hecha mosaico (crédito en legal.js); cada repetición cubre GROUND_TILE metros
 const GROUND_TEX = 'models/pasto/suelo.webp';
@@ -1496,15 +1497,12 @@ function torch() {
   flame.scale.set(0.95, 1.42, 1);
   flame.position.y = 2.02;
   flame.renderOrder = 3;
-  // en móvil sin luz puntual (cada una encarece todos los píxeles): la llama ya es luminosa
-  const light = QUALITY.pointLights ? new THREE.PointLight(0xff9a3c, 3, 9, 1.6) : null;
-  if (light) light.position.y = 2.5;
+  // sin luz propia: toda la luz del escenario viene del sol (la llama ya es luminosa)
   pole.castShadow = true;
   g.add(pole, bowl, flame);
-  if (light) g.add(light);
   const phase = R(0, 10);
   setFireFrame(fireTex, Math.floor(phase * 7) % FIRE.frames);
-  g.userData = { fireTex, light, phase };
+  g.userData = { fireTex, phase };
   return g;
 }
 
@@ -1591,12 +1589,6 @@ function buildStations({ scene, woodMat, logMat, solid }) {
     book.rotation.y = 0.3;
     add(g, new THREE.BoxGeometry(0.18, 0.28, 0.18), new THREE.MeshStandardMaterial({ color: 0x2b2b2b, metalness: 0.7, roughness: 0.4 }), 2.85, 1.13, tz);
     add(g, new THREE.BoxGeometry(0.12, 0.18, 0.12), new THREE.MeshBasicMaterial({ color: 0xffc46b }), 2.85, 1.13, tz);
-    if (QUALITY.pointLights) {
-      const lamp = new THREE.PointLight(0xffb060, 2.2, 7, 1.6);
-      lamp.position.set(2.85, 1.4, tz + 0.3);
-      g.add(lamp);
-      torches.push({ userData: { light: lamp, base: 2.2, phase: 3 } });
-    }
     // barriles de madera con duelas y aros de hierro
     for (const [bx, bz, ry] of [[-2.7, D / 2 + 1.1, 0.4], [-3.4, D / 2 + 0.6, 1.9]]) {
       const b = createWoodBarrel();
@@ -1807,8 +1799,7 @@ function buildStations({ scene, woodMat, logMat, solid }) {
     animate(t) {
       for (const a of animated) a.update(t);
       for (const tc of torches) {
-        const { light, fireTex, phase, base = 3 } = tc.userData;
-        if (light) light.intensity = base + Math.sin(t * 13 + phase) * 0.35 + Math.sin(t * 7.3 + phase) * 0.25;
+        const { fireTex, phase } = tc.userData;
         if (fireTex) setFireFrame(fireTex, Math.floor(t * FIRE.fps + phase * 7) % FIRE.frames);
       }
     },
@@ -1843,9 +1834,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   scene.fog = new THREE.Fog(HORIZON, 40, 175); // niebla suave: los pinos lejanos conservan su color
   scene.background = HORIZON;
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.55;
+  const pmrem = new THREE.PMREMGenerator(renderer); // (el ambiente se arma con el cielo, después de ubicar el sol)
+  scene.environmentIntensity = ENV_INTENSITY;
 
   const camera = new THREE.PerspectiveCamera(55, 1, 0.03, 400);
   camera.position.copy(HOME_POS);
@@ -1868,7 +1858,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   scene.add(sky);
 
   /* ----- luces ----- */
-  // cielo azul claro y rebote verde del pasto
+  // Toda la luz viene del sol: la luz directa (con sombras) y la claridad del cielo, que es la misma luz del sol
+  // dispersada en el aire (azul de arriba, verde rebotado del pasto desde abajo). Sin ella las sombras serían negras.
   scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x5a7040, 1.0));
   // sol de día claro, blanco cálido y bastante alto (sombras cortas), por detrás de la cámara
   const sun = new THREE.DirectionalLight(0xfff1d8, 2.8);
@@ -1886,11 +1877,30 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.02;
   scene.add(sun, sun.target);
-  // relleno suave desde la cámara (aclara las sombras)
-  const fill = new THREE.DirectionalLight(0xfff4e6, 0.3);
-  fill.position.set(-5, 7, 14);
-  fill.target.position.set(0, 2, -10);
-  scene.add(fill, fill.target);
+  // Reflejos y luz ambiente de los materiales: el mismo cielo, más claro hacia el lado del sol, y el pasto abajo
+  // (antes era una habitación de estudio genérica). Sin el disco del sol: su brillo directo lo pone la luz del sol.
+  {
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 64, 32), new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: {
+        // arriba, un cielo celeste con nubes blancas (más claro y menos azul que el del fondo: si no, el metal se ve azul)
+        top: { value: new THREE.Color(0xa9c3df) }, mid: { value: HORIZON }, low: { value: new THREE.Color(0x3d5229) },
+        toSun: { value: TO_SUN.clone().normalize() }, sunCol: { value: new THREE.Color(0xfff1d8) },
+      },
+      vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: `uniform vec3 top, mid, low, toSun, sunCol; varying vec3 vP;
+        void main(){
+          vec3 d = normalize(vP);
+          vec3 c = d.y >= 0.0 ? mix(mid, top, smoothstep(0.02, 0.55, d.y)) : mix(mid, low, smoothstep(0.0, 0.2, -d.y));
+          float k = max(dot(d, toSun), 0.0);
+          c += sunCol * (pow(k, 6.0) * 0.5 + pow(k, 48.0) * 1.5) * step(0.0, d.y + 0.05);
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    })));
+    scene.environment = pmrem.fromScene(envScene, 0.02).texture;
+    envScene.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+  }
 
   /* ----- fondo fotográfico: panorama curvo con fondo.png ----- */
   loadImage(BACKDROP.url).then((img) => {
@@ -3100,12 +3110,6 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     .catch((e) => console.warn('Modelo de marcadora no disponible para el exhibidor.', e));
   gunPivot.add(gunRecoil);
   camera.add(gunPivot);
-  // luz de relleno para que la marcadora no quede negra
-  if (QUALITY.pointLights) {
-    const gunLight = new THREE.PointLight(0xfff2e0, 0.6, 2.5);
-    gunLight.position.set(-0.2, 0.25, 0.1);
-    camera.add(gunLight);
-  }
 
   function positionGun() {
     const d = 0.62;
