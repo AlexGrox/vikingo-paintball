@@ -2069,7 +2069,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     groundMat.map = tex;
     // de lejos la foto se ve como su color promedio, un verde seco claro: se oscurece y se lleva un poco al verde
     // para que combine con las matas de pasto y los árboles
-    groundMat.color.multiply(new THREE.Color(0.66, 0.9, 0.5));
+    groundMat.color.multiply(new THREE.Color(0.5, 0.7, 0.37));
     old.dispose();
   }).catch(() => {}); // sin la foto queda el césped dibujado
   const ground = new THREE.Mesh(groundGeo, groundMat);
