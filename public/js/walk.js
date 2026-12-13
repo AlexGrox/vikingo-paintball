@@ -19,9 +19,12 @@ const AIM_SENS = 0.0046; // radianes de giro por píxel que se desliza el dedo
 const MOUSE_SENS = 0.0022; // ídem por píxel de movimiento del ratón
 const KEY_LOOK = 1.7; // rad/s al girar con las flechas
 // celular: con el dedo llevado hacia un costado del círculo de apuntar se sigue girando hasta soltarlo (o volver al
-// centro): desde EDGE_TURN del recorrido del botón empieza a girar, y en el borde gira a EDGE_RATE (rad/s)
+// centro): desde EDGE_TURN del recorrido del botón empieza a girar. Arranca lento (EDGE_SLOW rad/s) para acomodar la
+// mira y acelera de a poco mientras se mantiene hacia ese lado, hasta EDGE_FAST a los EDGE_RAMP segundos
 const EDGE_TURN = 0.55;
-const EDGE_RATE = 2.6;
+const EDGE_SLOW = 0.3;
+const EDGE_FAST = 1.4;
+const EDGE_RAMP = 2.5;
 const DEADZONE = 0.14;
 const MOVED_PX = 10; // más que esto desde que se apoya el dedo = se está apuntando (no es un toque)
 const TAP_MS = 250; // un toque corto dispara un tiro
@@ -277,9 +280,14 @@ export function initWalk({ scene, home, button, onStart }) {
       const side = (a.lx - a.x0) / a.max;
       const k = Math.min(1, (Math.abs(side) - EDGE_TURN) / (1 - EDGE_TURN));
       if (k > 0) {
-        walk.look(-Math.sign(side) * EDGE_RATE * k * k * dt, 0);
+        const dir = Math.sign(side);
+        if (a.turnDir !== dir) { a.turnDir = dir; a.turnT = 0; } // cambió de lado: vuelve a arrancar lento
+        a.turnT += dt;
+        const ramp = Math.min(1, a.turnT / EDGE_RAMP);
+        const rate = EDGE_SLOW + (EDGE_FAST - EDGE_SLOW) * ramp * ramp;
+        walk.look(-dir * rate * (0.35 + 0.65 * k) * dt, 0);
         a.lastMove = now;
-      }
+      } else a.turnDir = 0; // volvió al centro: el próximo giro arranca lento
     }
     if (a && now - a.lastMove > HOLD_MS && now - state.lastFire > FIRE_EVERY) fire(now); // dedo quieto: ráfaga
   }
