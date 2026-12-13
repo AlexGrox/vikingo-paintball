@@ -3330,7 +3330,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       s.crouch(VIEW.crouch);
       // apunta quieto, agachado, yendo para atrás o al disparar (corriendo, el paso de apuntar es corto y se veía acelerado)
       aiming = !me.run || VIEW.crouch || back || performance.now() - me.shotAt < AIM_HOLD * 1000;
-      pace = Math.min(speed, s.paceOf(aiming ? 'shoot' : 'run') * PACE_MAX);
+      s.back(back); // para atrás corre de espaldas (mirando hacia la mira)
+      pace = Math.min(speed, s.paceOf(back ? 'back' : aiming ? 'shoot' : 'run') * PACE_MAX);
     }
     me.holder.position.set(WALK.x, g - 0.03 + JUMP.y, WALK.z);
     s.jump(JUMP.clip, team.playerOut ? 0 : JUMP.w);

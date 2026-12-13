@@ -333,7 +333,8 @@ function updatePuppet(p, dt, camera, W) {
     p.heading += angDiff(want, p.heading) * Math.min(1, dt * 10);
     s.crouch(crouch);
     aiming = !run || crouch || back || performance.now() - p.shotAt < 1500;
-    pace = Math.min(p.spd, s.paceOf(aiming ? 'shoot' : 'run') * 1.15);
+    s.back(back); // para atrás corre de espaldas (mirando hacia su mira)
+    pace = Math.min(p.spd, s.paceOf(back ? 'back' : aiming ? 'shoot' : 'run') * 1.15);
   }
   p.holder.position.set(p.x, g - 0.03 + st.y, p.z);
   p.holder.rotation.y = p.heading;
