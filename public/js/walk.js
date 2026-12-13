@@ -64,7 +64,7 @@ export function initWalk({ scene, home, button, onStart }) {
   function buildUi() {
     const hint = el('p.walk-hint', { role: 'status' }, TOUCH
       ? 'Izquierda: moverte · Derecha: apuntá y tocá para disparar'
-      : 'W A S D: moverte · Mouse: apuntar · Clic: disparar · Clic derecho: zoom · Espacio: saltar · Ctrl: agacharte · V: vista · Esc: salir');
+      : 'W A S D: moverte · Mouse: apuntar · Clic: disparar · Clic derecho: mira (otro clic la saca) ·Espacio: saltar · Ctrl: agacharte · V: vista · Esc: salir');
     const exit = el('button.walk-exit', { type: 'button', 'aria-label': 'Salir del recorrido', onclick: requestExit }, icon('close', 18), el('span', {}, TOUCH ? 'Salir' : 'Salir (Esc)'));
     if (exitHandler) exit.style.display = 'none'; // en la partida ya está el botón «Salir» junto al contador
     const view = el('button.walk-view', { type: 'button', onclick: () => { walk.toggleView(); drawView(); view.blur(); } });
@@ -72,12 +72,11 @@ export function initWalk({ scene, home, button, onStart }) {
     const crouch = TOUCH
       ? el('button.walk-crouch', { type: 'button', hidden: true, onclick: () => { walk.toggleCrouch(); vibrate(10); } })
       : el('p.walk-crouch-tip', { hidden: true });
-    // zoom de la mira en el celular: una lupa que acerca la vista mientras la tenés apretada
-    const zoomBtn = TOUCH ? el('button.walk-zoom', { type: 'button', 'aria-label': 'Zoom de la mira (mantené apretado)', title: 'Zoom' },
+    // zoom de la mira en el celular: una lupa que acerca la vista; queda puesta hasta volver a tocarla
+    const zoomBtn = TOUCH ? el('button.walk-zoom', { type: 'button', 'aria-label': 'Mira con zoom (tocá para ponerla o sacarla)', 'aria-pressed': 'false', title: 'Zoom' },
       el('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" width="22" height="22"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15 15l6 6M10 7v6M7 10h6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>' })) : null;
     if (zoomBtn) {
-      zoomBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); zoomBtn.setPointerCapture?.(e.pointerId); zoom(true); vibrate(6); });
-      for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) zoomBtn.addEventListener(t, () => zoom(false));
+      zoomBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); zoom(!walk.zoomed); vibrate(6); });
       zoomBtn.addEventListener('contextmenu', (e) => e.preventDefault());
     }
     const scope = el('div.walk-scope', { 'aria-hidden': 'true' });
@@ -156,7 +155,6 @@ export function initWalk({ scene, home, button, onStart }) {
       document.addEventListener('mousemove', onMouse);
       canvas.addEventListener('click', relock);
       canvas.addEventListener('mousedown', onZoomBtn);
-      addEventListener('mouseup', onZoomBtn);
       relock();
     }
     last = performance.now();
@@ -183,7 +181,6 @@ export function initWalk({ scene, home, button, onStart }) {
     document.removeEventListener('mousemove', onMouse);
     canvas.removeEventListener('click', relock);
     canvas.removeEventListener('mousedown', onZoomBtn);
-    removeEventListener('mouseup', onZoomBtn);
     zoom(false);
     hadLock = false;
     if (document.pointerLockElement) document.exitPointerLock?.();
@@ -214,17 +211,24 @@ export function initWalk({ scene, home, button, onStart }) {
     if (document.pointerLockElement === canvas) hadLock = true;
     else if (hadLock && walk.active) { hadLock = false; requestExit(); } // Esc con el ratón capturado: salir
   }
-  /** Zoom de la mira: mientras se mantiene apretado el botón derecho (PC) o la lupa (celular) */
+  /** Mira con zoom: un clic derecho (PC) o un toque en la lupa (celular) la pone, y otro la saca; con la mira puesta se dispara igual */
   function zoom(on) {
-    if (!walk.setZoom || walk.zoomed === on) return;
-    walk.setZoom(on);
-    ui?.root.classList.toggle('zooming', on);
-    ui?.zoom?.classList.toggle('on', on);
+    if (!walk.setZoom) return;
+    if (walk.zoomed !== on) walk.setZoom(on);
+    drawZoom();
+  }
+  /** La interfaz sigue al estado de la mira (que el juego saca solo si te eliminan) */
+  function drawZoom() {
+    const on = !!walk.zoomed;
+    if (!ui || ui.root.classList.contains('zooming') === on) return;
+    ui.root.classList.toggle('zooming', on);
+    ui.zoom?.classList.toggle('on', on);
+    ui.zoom?.setAttribute('aria-pressed', String(on));
   }
   function onZoomBtn(e) {
     if (e.button !== 2) return;
-    if (e.type === 'mousedown' && document.pointerLockElement !== canvas) return; // con el ratón suelto, el clic derecho no hace zoom
-    zoom(e.type === 'mousedown');
+    if (document.pointerLockElement !== canvas) return; // con el ratón suelto, el clic derecho no hace zoom
+    zoom(!walk.zoomed);
   }
   function onMouse(e) {
     if (document.pointerLockElement === canvas) walk.look(-e.movementX * MOUSE_SENS, -e.movementY * MOUSE_SENS);
@@ -266,7 +270,7 @@ export function initWalk({ scene, home, button, onStart }) {
       if (lx || ly) walk.look(lx * KEY_LOOK * dt, ly * KEY_LOOK * dt);
     }
     if (document.body.classList.contains('in-section')) { walk.halt(); return; } // se abrió una página: el recorrido termina
-    if (ui) drawCrouch();
+    if (ui) { drawCrouch(); drawZoom(); }
     const a = state.aim;
     if (a) {
       // dedo hacia un costado: giro continuo (mientras gira no cuenta como «dedo quieto», que dispara ráfagas)

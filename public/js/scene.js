@@ -3554,6 +3554,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     if (now) { ZOOM.k = ZOOM.on ? 1 : 0; camera.fov = zoomedFov(); camera.updateProjectionMatrix(); }
   }
   function updateZoom(dt) {
+    if (ZOOM.on && team.playerOut) ZOOM.on = false; // la mira queda puesta hasta sacarla, salvo que te eliminen
     const want = ZOOM.on && WALK.active && !team.playerOut ? 1 : 0;
     if (ZOOM.k === want) return;
     ZOOM.k += (want - ZOOM.k) * Math.min(1, dt * 14);
