@@ -32,6 +32,10 @@ const AMMO_MAX = 100;
 const AMMO_REFILL = 50; // bolitas por segundo mientras recargás
 const AMMO_LOW = 15; // con las 100 llenas no se puede volver a recargar hasta que queden estas o menos
 const SHOP_REACH = 1.1; // metros por delante del mostrador (además de lo que ocupa el cuerpo del jugador)
+// segundo frasco de bolitas: en la mesa de la cabaña (Reservas), en coordenadas de la casa (x a lo largo, z hacia el
+// frente). La casa frena al jugador a 4,8 m de su centro (más su cuerpo): se recarga parado delante de la mesa
+const CABIN_JAR = { x: 1.75, z: 3.55 };
+const CABIN_REACH = { halfW: 1.3, from: 4.0, to: 6.1, aim: 5.4 }; // franja de recarga (z de la casa) y punto de la flecha
 const MAX_SPLATS = 90;
 const SPLAT_HOLD = 4; // segundos que la mancha se ve nítida
 const SPLAT_SIZE = 0.5; // tamaño real de la mancha (m): la perspectiva la hace pequeña a lo lejos
@@ -1545,6 +1549,68 @@ function buildStations({ scene, woodMat, logMat, solid }) {
     slots[key] = s;
   };
 
+  /* Frasco de vidrio lleno de bolitas (ahí se recarga en el juego en equipo): en el mostrador de la Tienda y en la mesa
+     de la cabaña. Las bolitas son una sola malla, cada una con su color, apiladas en capas dentro del frasco; las formas,
+     los materiales y la etiqueta se hacen una vez y los comparten los dos frascos. (x, z): centro; top: altura de la base */
+  let jarRes = null;
+  const ballJar = (g, x, top, z) => {
+    const JAR_R = 0.2, JAR_H = 0.46;
+    if (!jarRes) {
+      let seed = 7;
+      const jr = () => ((seed = (seed * 16807) % 2147483647) / 2147483647); // azar propio: no mueve el resto del escenario
+      const spots = [];
+      for (let layer = 0; layer < 6; layer++) {
+        const y = 0.036 + layer * 0.06;
+        const shift = (layer % 2) * 0.034;
+        for (let gx = -3; gx <= 3; gx++) for (let gz = -3; gz <= 3; gz++) {
+          const bx = gx * 0.068 + shift, bz = gz * 0.068 + shift * 0.5;
+          if (Math.hypot(bx, bz) < JAR_R - 0.045) spots.push([bx + (jr() - 0.5) * 0.01, y + (jr() - 0.5) * 0.01, bz + (jr() - 0.5) * 0.01, PAINT_COLORS[Math.floor(jr() * PAINT_COLORS.length)]]);
+        }
+      }
+      const [lc, lg] = makeCanvas(256, 96);
+      lg.fillStyle = '#f3e6c8';
+      lg.fillRect(0, 0, 256, 96);
+      lg.strokeStyle = '#a3261a';
+      lg.lineWidth = 6;
+      lg.strokeRect(6, 6, 244, 84);
+      lg.fillStyle = '#1a120b';
+      lg.font = 'bold 52px Impact, Arial Black, sans-serif';
+      lg.textAlign = 'center';
+      lg.textBaseline = 'middle';
+      lg.fillText('BOLITAS', 128, 52);
+      jarRes = {
+        spots,
+        ballGeo: new THREE.SphereGeometry(0.034, 7, 5),
+        ballMat: new THREE.MeshLambertMaterial(),
+        // vidrio: se ve el contenido con un brillo suave (sin escribir profundidad, para que no tape las bolitas)
+        glass: new THREE.MeshStandardMaterial({ color: 0xe6f6ff, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false }),
+        side: new THREE.CylinderGeometry(JAR_R, JAR_R * 0.96, JAR_H, 28, 1, true),
+        bottom: new THREE.CylinderGeometry(JAR_R * 0.96, JAR_R * 0.96, 0.012, 28),
+        rim: new THREE.TorusGeometry(JAR_R * 0.99, 0.012, 6, 28).rotateX(Math.PI / 2),
+        lid: new THREE.CylinderGeometry(JAR_R * 1.04, JAR_R * 1.04, 0.07, 28),
+        lidMat: new THREE.MeshStandardMaterial({ color: 0xc4231a, roughness: 0.45, metalness: 0.3 }),
+        label: new THREE.CylinderGeometry(JAR_R + 0.004, JAR_R + 0.004, 0.11, 20, 1, true, -0.75, 1.5),
+        labelMat: new THREE.MeshLambertMaterial({ map: canvasTex(lc) }),
+      };
+    }
+    const R = jarRes;
+    const balls = new THREE.InstancedMesh(R.ballGeo, R.ballMat, R.spots.length);
+    const mtx = new THREE.Matrix4(), ballCol = new THREE.Color();
+    R.spots.forEach(([bx, by, bz, col], k) => {
+      balls.setMatrixAt(k, mtx.makeTranslation(x + bx, top + by, z + bz));
+      balls.setColorAt(k, ballCol.set(col));
+    });
+    g.add(balls);
+    const jar = add(g, R.side, R.glass, x, top + JAR_H / 2, z);
+    jar.userData.noHit = true;
+    jar.renderOrder = 2;
+    add(g, R.bottom, R.glass, x, top + 0.006, z).renderOrder = 2;
+    // boca, tapa roja y etiqueta «BOLITAS»
+    add(g, R.rim, R.glass, x, top + JAR_H, z).renderOrder = 2;
+    add(g, R.lid, R.lidMat, x, top + JAR_H + 0.04, z);
+    add(g, R.label, R.labelMat, x, top + 0.16, z).userData.noHit = true;
+  };
+
   /* ---------- RESERVAS: casa larga vikinga ---------- */
   {
     const g = new THREE.Group();
@@ -1585,8 +1651,10 @@ function buildStations({ scene, woodMat, logMat, solid }) {
     const tz = D / 2 + 1.25;
     add(g, new THREE.BoxGeometry(1.7, 0.08, 0.8), woodMat, 2.3, 0.95, tz);
     for (const [dx, dz] of [[-0.75, -0.32], [0.75, -0.32], [-0.75, 0.32], [0.75, 0.32]]) add(g, new THREE.BoxGeometry(0.08, 0.7, 0.08), woodMat, 2.3 + dx, 0.6, tz + dz);
-    const book = add(g, new THREE.BoxGeometry(0.42, 0.07, 0.3), new THREE.MeshStandardMaterial({ color: 0x7a1d14, roughness: 0.6 }), 2.1, 1.03, tz);
+    const book = add(g, new THREE.BoxGeometry(0.42, 0.07, 0.3), new THREE.MeshStandardMaterial({ color: 0x7a1d14, roughness: 0.6 }), 2.35, 1.03, tz);
     book.rotation.y = 0.3;
+    // otro frasco de bolitas (si los rivales cuidan la Tienda, se puede recargar acá): ver CABIN
+    ballJar(g, CABIN_JAR.x, 0.99, CABIN_JAR.z);
     add(g, new THREE.BoxGeometry(0.18, 0.28, 0.18), new THREE.MeshStandardMaterial({ color: 0x2b2b2b, metalness: 0.7, roughness: 0.4 }), 2.85, 1.13, tz);
     add(g, new THREE.BoxGeometry(0.12, 0.18, 0.12), new THREE.MeshBasicMaterial({ color: 0xffc46b }), 2.85, 1.13, tz);
     // barriles de madera con duelas y aros de hierro
@@ -1635,55 +1703,8 @@ function buildStations({ scene, woodMat, logMat, solid }) {
       rack.push(m);
       for (const px of [-0.45, 0.3]) add(g, pegGeo, logMat, px, 0.94 + i * 0.52, -1.15);
     }
-    // frasco de vidrio lleno de bolitas sobre el mostrador (ahí se recarga en el juego en equipo): las bolitas son
-    // una sola malla, cada una con su color, apiladas en capas dentro del frasco
-    {
-      const JAR_R = 0.2, JAR_H = 0.46, top = 1.0; // el mostrador llega a 1 m
-      let seed = 7;
-      const jr = () => ((seed = (seed * 16807) % 2147483647) / 2147483647); // azar propio: no mueve el resto del escenario
-      const ballGeo = new THREE.SphereGeometry(0.034, 7, 5);
-      const spots = [];
-      for (let layer = 0; layer < 6; layer++) {
-        const y = top + 0.036 + layer * 0.06;
-        const shift = (layer % 2) * 0.034;
-        for (let gx = -3; gx <= 3; gx++) for (let gz = -3; gz <= 3; gz++) {
-          const x = gx * 0.068 + shift, z = gz * 0.068 + shift * 0.5;
-          if (Math.hypot(x, z) < JAR_R - 0.045) spots.push([x, y, z]);
-        }
-      }
-      const balls = new THREE.InstancedMesh(ballGeo, new THREE.MeshLambertMaterial(), spots.length);
-      const mtx = new THREE.Matrix4(), ballCol = new THREE.Color();
-      spots.forEach(([x, y, z], k) => {
-        mtx.makeTranslation(x + (jr() - 0.5) * 0.01, y + (jr() - 0.5) * 0.01, 0.95 + z + (jr() - 0.5) * 0.01);
-        balls.setMatrixAt(k, mtx);
-        balls.setColorAt(k, ballCol.set(PAINT_COLORS[Math.floor(jr() * PAINT_COLORS.length)]));
-      });
-      g.add(balls);
-      // vidrio: se ve el contenido con un brillo suave (sin escribir profundidad, para que no tape las bolitas)
-      const glass = new THREE.MeshStandardMaterial({ color: 0xe6f6ff, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false });
-      const jar = add(g, new THREE.CylinderGeometry(JAR_R, JAR_R * 0.96, JAR_H, 28, 1, true), glass, 0, top + JAR_H / 2, 0.95);
-      jar.userData.noHit = true;
-      jar.renderOrder = 2;
-      add(g, new THREE.CylinderGeometry(JAR_R * 0.96, JAR_R * 0.96, 0.012, 28), glass, 0, top + 0.006, 0.95).renderOrder = 2;
-      // boca, tapa roja y etiqueta «BOLITAS»
-      add(g, new THREE.TorusGeometry(JAR_R * 0.99, 0.012, 6, 28).rotateX(Math.PI / 2), glass, 0, top + JAR_H, 0.95).renderOrder = 2;
-      const lidMat = new THREE.MeshStandardMaterial({ color: 0xc4231a, roughness: 0.45, metalness: 0.3 });
-      add(g, new THREE.CylinderGeometry(JAR_R * 1.04, JAR_R * 1.04, 0.07, 28), lidMat, 0, top + JAR_H + 0.04, 0.95);
-      const [lc, lg] = makeCanvas(256, 96);
-      lg.fillStyle = '#f3e6c8';
-      lg.fillRect(0, 0, 256, 96);
-      lg.strokeStyle = '#a3261a';
-      lg.lineWidth = 6;
-      lg.strokeRect(6, 6, 244, 84);
-      lg.fillStyle = '#1a120b';
-      lg.font = 'bold 52px Impact, Arial Black, sans-serif';
-      lg.textAlign = 'center';
-      lg.textBaseline = 'middle';
-      lg.fillText('BOLITAS', 128, 52);
-      const label = add(g, new THREE.CylinderGeometry(JAR_R + 0.004, JAR_R + 0.004, 0.11, 20, 1, true, -0.75, 1.5),
-        new THREE.MeshLambertMaterial({ map: canvasTex(lc) }), 0, top + 0.16, 0.95);
-      label.userData.noHit = true;
-    }
+    // frasco de vidrio lleno de bolitas sobre el mostrador (ahí se recarga en el juego en equipo)
+    ballJar(g, 0, 1.0, 0.95); // el mostrador llega a 1 m
     const box = cardboardMaterial(); // cajas de cartón con cinta
     add(g, new THREE.BoxGeometry(0.55, 0.42, 0.45), box, 2.45, 0.21, 1.4);
     add(g, new THREE.BoxGeometry(0.5, 0.38, 0.42), box, 2.42, 0.61, 1.38).rotation.y = 0.2;
@@ -2412,6 +2433,20 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       },
     };
   })();
+  // la mesa de la cabaña: el otro lugar para recargar (si los rivales cuidan la Tienda)
+  const CABIN = (() => {
+    const st = STATIONS.reservas, c = Math.cos(st.rot), s = Math.sin(st.rot);
+    const world = (lx, lz) => ({ x: st.prop[0] + lx * c + lz * s, z: st.prop[1] - lx * s + lz * c });
+    return {
+      ...world(CABIN_JAR.x, CABIN_REACH.aim),
+      has(x, z) {
+        const dx = x - st.prop[0], dz = z - st.prop[1];
+        const lx = dx * c - dz * s, lz = dx * s + dz * c;
+        return Math.abs(lx - CABIN_JAR.x) <= CABIN_REACH.halfW && lz >= CABIN_REACH.from && lz <= CABIN_REACH.to;
+      },
+    };
+  })();
+  const REFILLS = [SHOP, CABIN]; // donde se recargan las bolitas (la flecha del aviso va al más cercano)
   const teamApi = { onEvent: null }; // la partida (team.js) se entera de las bajas
   const squad = createSquad({
     scene,
@@ -3928,8 +3963,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         const flag = BASES[team.side];
         if (WALK.active ? Math.hypot(WALK.x - flag.x, WALK.z - flag.z) < BASE_REACH : team.outT > 8) playerBack();
       }
-      // frente al mostrador de la Tienda las bolitas se recargan solas (de a poco: se ve subir el termómetro)
-      const atShop = WALK.active && !team.playerOut && SHOP.has(WALK.x, WALK.z);
+      // frente al mostrador de la Tienda o a la mesa de la cabaña las bolitas se recargan solas (de a poco: se ve
+      // subir el termómetro)
+      const atShop = WALK.active && !team.playerOut && REFILLS.some((r) => r.has(WALK.x, WALK.z));
       team.atShop = atShop;
       // después de llenar las 100, se habilita de nuevo recién con AMMO_LOW o menos
       if (team.locked && team.ammo <= AMMO_LOW) { team.locked = false; teamApi.onEvent?.('refill-open'); }
@@ -4190,7 +4226,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       },
       /** Minimapa (minimap.js): lo fijo del campo, en metros (se dibuja una sola vez por partida) */
       mapStatic() {
-        return { colliders, field: FIELD, diamond: DIAMOND, bases: BASES, reach: BASE_REACH, shop: { x: SHOP.x, z: SHOP.z } };
+        return { colliders, field: FIELD, diamond: DIAMOND, bases: BASES, reach: BASE_REACH, refills: REFILLS.map((r) => ({ x: r.x, z: r.z })) };
       },
       /** Minimapa: dónde estás, hacia dónde mirás y dónde están tus compañeros (los rivales no se ven) */
       mapInfo() {
@@ -4207,17 +4243,20 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         const v = tmpV.set(f.x - p.x, 0, f.z - p.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
         return { dist: Math.hypot(f.x - p.x, f.z - p.z), angle: Math.atan2(v.x, -v.z) };
       },
-      /** Ídem hacia el mostrador de la Tienda, donde se recargan las bolitas (dist: metros hasta poder recargar) */
+      /** Ídem hacia el lugar más cercano donde se recargan las bolitas: el mostrador de la Tienda o la mesa de la cabaña
+          (dist: metros hasta poder recargar; where: 'tienda' o 'cabaña') */
       shopHint() {
         const p = WALK.active ? { x: WALK.x, z: WALK.z } : camera.position;
-        const v = tmpV.set(SHOP.x - p.x, 0, SHOP.z - p.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
-        return { dist: Math.max(0, Math.hypot(SHOP.x - p.x, SHOP.z - p.z) - 0.6), angle: Math.atan2(v.x, -v.z) };
+        const d = (r) => Math.hypot(r.x - p.x, r.z - p.z);
+        const R = d(CABIN) < d(SHOP) ? CABIN : SHOP;
+        const v = tmpV.set(R.x - p.x, 0, R.z - p.z).applyQuaternion(tmpQ.copy(camera.quaternion).invert());
+        return { dist: Math.max(0, d(R) - 0.6), angle: Math.atan2(v.x, -v.z), where: R === CABIN ? 'cabaña' : 'tienda' };
       },
     }),
     get mode() {
       return mode;
     },
   };
-  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) Object.assign(window, { __vpScene: api, __vpCamera: camera, __vpWorld: scene, __vpColliders: colliders }); // pruebas automáticas en el PC
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) Object.assign(window, { __vpScene: api, __vpCamera: camera, __vpWorld: scene, __vpColliders: colliders, __vpWalk: WALK, __vpTeam: team }); // pruebas automáticas en el PC
   return api;
 }

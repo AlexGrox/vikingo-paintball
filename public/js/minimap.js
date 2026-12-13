@@ -1,6 +1,7 @@
 /* ==========================================================================
    Minimapa de la partida (arriba a la izquierda): el campo visto desde arriba, girado para que lo de adelante quede
-   arriba, con vos en el centro (flecha), tus compañeros (puntos) y las dos zonas de baja (círculo de cada bandera).
+   arriba, con vos en el centro (flecha), tus compañeros (puntos), las dos zonas de baja (círculo de cada bandera) y los
+   dos frascos de bolitas (Tienda y cabaña).
    Los rivales no se ven. Cuando te eliminan, una flecha amarilla marca hacia dónde está tu zona de baja.
    Los datos los da la escena (scene.js: team.mapStatic() y team.mapInfo()).
    ========================================================================== */
@@ -119,6 +120,17 @@ export function createMinimap() {
     for (const t of ['red', 'blue']) {
       const [x, y] = at(st.bases[t].x, st.bases[t].z);
       dot(x, y, 3.2 * dpr, COLOR[t], '#fff');
+    }
+    // frascos de bolitas (donde se recarga): vidrio claro con tapa roja
+    for (const r of st.refills || []) {
+      const [x, y] = at(r.x, r.z);
+      const w = 6 * dpr, h = 8 * dpr;
+      ctx.fillStyle = 'rgba(0, 0, 0, .75)';
+      ctx.fillRect(x - w / 2 - dpr, y - h / 2 - 2.5 * dpr, w + 2 * dpr, h + 3.5 * dpr);
+      ctx.fillStyle = '#e8f4ff';
+      ctx.fillRect(x - w / 2, y - h / 2, w, h);
+      ctx.fillStyle = '#e2301f';
+      ctx.fillRect(x - w / 2, y - h / 2 - 1.5 * dpr, w, 2 * dpr);
     }
     // tus compañeros
     for (const a of info.allies) {
