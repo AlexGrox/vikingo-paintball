@@ -395,9 +395,9 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     u.cabWin = w;
     u.free = true; // puede salir de la cinta
     u.plan = [
-      ...around(u, inD.out).map((p) => step(p)), step(inD.out), step(inD.in),
+      ...around(u, inD.out).map((p) => step(p)), step(inD.out), step(inD.in, { door: true }),
       step(w, { win: w }),
-      step(outD.in), step(outD.out),
+      step(outD.in), step(outD.out, { door: true }),
     ];
     if (!u.route) { // los del rombo vuelven a la cinta
       const [x, z] = clampToDiamond(outD.out.x, outD.out.z, 1.2);
@@ -422,7 +422,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   /** Desde adentro: a la puerta más cercana y afuera */
   function exitPlan(u) {
     const d = cabin.doors.reduce((a, b) => (dist(u, a.in) <= dist(u, b.in) ? a : b));
-    return [step(d.in), step(d.out)];
+    return [step(d.in), step(d.out, { door: true })];
   }
 
   const you = { x: 0, z: 0, on: false }; // dónde estás vos (para no atravesarte)
@@ -439,7 +439,14 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       u.z = z + (oz / dd) * rr;
       if (still && (-ox * fx - oz * fz) / dd > 0.4) bump = o; // el otro le queda adelante
     };
-    for (const o of playing) if (o !== u && o.holder.visible) push(o, o.x, o.z, !o.moving || o.hideT > 0 || o.standT > 0);
+    // cruzando la puerta de la cabaña o adentro no choca con los demás jugadores de la computadora (si uno entra y
+    // otro sale por la misma puerta se traban de frente, y adentro uno puede encajonar a otro contra la pared)
+    const inDoor = u.goal?.door, inHouse = (o) => o.plan && cabin.inside(o.x, o.z);
+    const house = cabin && u.plan && inHouse(u);
+    for (const o of playing) {
+      if (o === u || !o.holder.visible || inDoor || o.goal?.door || (house && inHouse(o))) continue;
+      push(o, o.x, o.z, !o.moving || o.hideT > 0 || o.standT > 0);
+    }
     if (you.on) push(you, you.x, you.z, false);
     if (remotes) for (const r of remotes.list()) push(r, r.a.x, r.a.z, false);
     return bump;

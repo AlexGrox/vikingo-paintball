@@ -32,15 +32,15 @@ const AMMO_MAX = 100;
 const AMMO_REFILL = 50; // bolitas por segundo mientras recargás
 const AMMO_LOW = 15; // con las 100 llenas no se puede volver a recargar hasta que queden estas o menos
 const SHOP_REACH = 1.1; // metros por delante del mostrador (además de lo que ocupa el cuerpo del jugador)
-/* Cabaña (Reservas): se puede entrar. Paredes de troncos con ventanas para tirar y dos puertas (adelante, hacia el
-   campo, y atrás). Medidas en metros, en coordenadas de la casa: x a lo largo, z hacia el frente, y desde el piso.
+/* Cabaña (Reservas): se puede entrar. Paredes de troncos con ventanas para tirar en los dos lados largos (adelante,
+   hacia el campo, y atrás) y dos puertas enfrentadas, una en cada pared corta: se entra por una y se sale por la otra. Medidas en metros, en coordenadas de la casa: x a lo largo, z hacia el frente, y desde el piso.
    Huecos de cada pared: [desde, hasta] a lo largo de la pared (adelante y atrás: x; costados: z). */
 const CABIN_HOUSE = {
   L: 8, D: 4.6, H: 2.4, base: 0.25, T: 0.2, // largo, ancho, alto de las paredes, alto del piso, grosor
   door: 2.0, // alto de las puertas
   win: [0.95, 1.75], // ventanas: desde y hasta qué altura del piso (de pie se tira por la ventana; agachado, la pared te cubre)
-  doors: { front: [[0.2, 1.2]], back: [[-2.65, -1.45]] }, // la de adelante, al lado del poste del cartel
-  windows: { front: [[-3.1, -2.1], [2.1, 3.1]], back: [[-0.5, 0.5], [2.1, 3.1]], left: [[-0.55, 0.55]], right: [[-0.55, 0.55]] },
+  doors: { left: [[-0.65, 0.65]], right: [[-0.65, 0.65]] }, // 1,3 m de ancho: pasan cómodos
+  windows: { front: [[-3.1, -2.1], [-0.5, 0.5], [2.1, 3.1]], back: [[-3.1, -2.1], [-0.5, 0.5], [2.1, 3.1]] },
   porch: { hx: 4.5, z0: -2.7, z1: 3.7 }, // tarima (el piso): se pisa a la altura de base
 };
 /** Piezas de las paredes de la cabaña (sin los huecos), en coordenadas de la casa: { x, y, z, w, h, d, low }
@@ -97,9 +97,8 @@ function cabinForBots() {
   return {
     center: W(0, 0),
     doors: [
-      // adelante, el punto de afuera queda más allá de la mesa del frasco: entra derecho entre el poste y la mesa
-      { out: W(mid(doors.front[0]), D / 2 + 2.7), in: W(mid(doors.front[0]), D / 2 - 0.95) },
-      { out: W(mid(doors.back[0]), -D / 2 - 0.75), in: W(mid(doors.back[0]), -D / 2 + 0.95) },
+      { out: W(-L / 2 - 1.1, mid(doors.left[0])), in: W(-L / 2 + 0.95, mid(doors.left[0])) },
+      { out: W(L / 2 + 1.1, mid(doors.right[0])), in: W(L / 2 - 0.95, mid(doors.right[0])) },
     ],
     windows: Object.entries(windows).flatMap(([key, list]) => list.map((w) => spot[key](mid(w)))),
     corners: [W(5.1, -3.4), W(5.1, 4.7), W(-5.1, 4.7), W(-5.1, -3.4)],
@@ -1740,20 +1739,19 @@ function buildStations({ scene, woodMat, logMat, solid }) {
         beam.rotation.x = k * 0.62;
       }
     }
-    // dinteles de las dos puertas y marcos oscuros a los costados, para que se vean desde lejos
-    add(g, new THREE.BoxGeometry(1.4, 0.14, 0.16), woodMat, 0.7, base + 2.05, D / 2 + 0.05);
-    add(g, new THREE.BoxGeometry(1.6, 0.14, 0.16), woodMat, -2.05, base + 2.05, -D / 2 - 0.05);
-    for (const [key, side] of [['front', 1], ['back', -1]]) {
+    // dinteles de las dos puertas (en las paredes cortas) y marcos oscuros a los costados, para que se vean de lejos
+    for (const [key, side] of [['left', -1], ['right', 1]]) {
       for (const [a, b] of CABIN_HOUSE.doors[key]) {
-        for (const x of [a - 0.05, b + 0.05]) {
-          add(g, new THREE.BoxGeometry(0.1, CABIN_HOUSE.door, CABIN_HOUSE.T + 0.08), dark, x, base + CABIN_HOUSE.door / 2, side * (D / 2 - CABIN_HOUSE.T / 2));
+        add(g, new THREE.BoxGeometry(0.16, 0.14, b - a + 0.4), woodMat, side * (L / 2 + 0.05), base + CABIN_HOUSE.door + 0.05, (a + b) / 2);
+        for (const z of [a - 0.05, b + 0.05]) {
+          add(g, new THREE.BoxGeometry(CABIN_HOUSE.T + 0.08, CABIN_HOUSE.door, 0.1), dark, side * (L / 2 - CABIN_HOUSE.T / 2), base + CABIN_HOUSE.door / 2, z);
         }
       }
     }
     // escudos en la fachada
     const shieldMats = [0x8e1b12, 0x1f4f7a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 }));
     const boss = new THREE.MeshStandardMaterial({ color: 0x777777, metalness: 0.9, roughness: 0.4 });
-    [-1.45, 1.65].forEach((x, i) => {
+    [-1.3, 1.3].forEach((x, i) => { // entre las ventanas
       add(g, new THREE.CylinderGeometry(0.42, 0.42, 0.05, 24).rotateX(Math.PI / 2), shieldMats[i], x, base + 1.55, D / 2 + 0.05);
       add(g, new THREE.SphereGeometry(0.09, 12, 8), boss, x, base + 1.55, D / 2 + 0.09);
     });
