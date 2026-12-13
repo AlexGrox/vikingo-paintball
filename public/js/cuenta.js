@@ -1,5 +1,6 @@
 /* ==========================================================================
-   Cuenta de jugador (opcional): con Google o con correo y contraseña (Firebase, ver fb.js).
+   Cuenta de jugador (opcional): se entra solo con Google (Firebase, ver fb.js). Las cuentas viejas con correo y
+   contraseña siguen abiertas si ya tenían la sesión (y pueden confirmar el correo), pero ya no se ofrece.
    - Con cuenta se guardan las batallas y los puntajes en la planilla del dueño (hojas «Batallas» y
      «Jugadores», ver tools/voucher-apps-script.gs), con alias único, jerarquía y soldado 3D. Sin cuenta se
      juega igual (no suma puntos).
@@ -27,7 +28,6 @@ const FB_KEY = 'vp_fb'; // hay una cuenta de Firebase abierta en este navegador 
 const SESS_MS = 6 * 3600000 - 60000; // la sesión del registro dura 6 horas
 // navegadores dentro de apps (Instagram, Facebook, TikTok…): Google no permite entrar desde ahí
 const IN_APP = /Instagram|FBAN|FBAV|FB_IAB|Line\/|; wv\)|TikTok|musical_ly|Snapchat|Twitter/i.test(navigator.userAgent);
-const MAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const url = () => TEST_API || String(store.content.site?.voucherUrl || '').trim();
 
@@ -246,9 +246,7 @@ function fbError(e) {
   return 'No se pudo completar. Probá de nuevo.';
 }
 
-const field = (label, input) => el('label.field.cuenta-field', {}, el('span', {}, label), input);
-
-/** Formulario para entrar o crear la cuenta: «Continuar con Google» o con correo y contraseña.
+/** Para entrar o crear la cuenta: solo «Continuar con Google» (sin pedir contraseñas en la web, para dar confianza).
  *  onLogin(acc) se llama con la sesión del registro ya lista. */
 export function accessForm(onLogin) {
   const wrap = el('div.cuenta-access');
@@ -258,7 +256,7 @@ export function accessForm(onLogin) {
   // --- Google (el botón de siempre; su credencial se pasa a Firebase) ---
   const slot = el('div.gsi-slot', {}, el('p.help', {}, 'Cargando el acceso con Google…'));
   if (IN_APP) {
-    slot.replaceChildren(el('p.help', {}, 'Desde esta app no se puede entrar con Google. Abrí la web en Chrome o Safari (menú ⋮ o ··· → «Abrir en el navegador») o usá tu correo.'));
+    slot.replaceChildren(el('p.help', {}, 'Desde esta app no se puede entrar con Google. Abrí la web en Chrome o Safari (menú ⋮ o ··· → «Abrir en el navegador»).'));
   } else {
     Promise.all([loadClientId(), loadGis(), fbAuth()]).then(([clientId, gis, { auth, A }]) => {
       if (!clientId) { slot.replaceChildren(); return; }
@@ -284,90 +282,12 @@ export function accessForm(onLogin) {
       slot.replaceChildren();
       renderGisButton(gis, slot);
     }).catch(() => {
-      slot.replaceChildren(el('p.help', {}, 'No se pudo cargar el acceso con Google. Podés usar tu correo.'));
+      slot.replaceChildren(el('p.help', {}, 'No se pudo cargar el acceso con Google. Recargá la página y probá de nuevo.'));
     });
   }
 
-  // --- correo y contraseña ---
-  const name = el('input', { type: 'text', autocomplete: 'given-name', maxlength: 40 });
-  const email = el('input', { type: 'email', autocomplete: 'email', maxlength: 100, inputmode: 'email' });
-  const pass = el('input', { type: 'password', autocomplete: 'current-password', maxlength: 100 });
-  const show = el('button.link-btn.cuenta-show', { type: 'button' }, 'Mostrar');
-  show.onclick = () => { pass.type = pass.type === 'password' ? 'text' : 'password'; show.textContent = pass.type === 'password' ? 'Mostrar' : 'Ocultar'; };
-  const submit = el('button.btn', { type: 'submit' });
-  const forgot = el('button.link-btn', { type: 'button' }, 'Olvidé mi contraseña');
-  const note = el('p.cuenta-ok', { role: 'status' });
-  const nameField = field('Tu nombre', name);
-  const passField = el('div.cuenta-pass', {}, field('Contraseña', pass), show);
-  const tabs = { in: el('button.cuenta-tab', { type: 'button' }, 'Entrar'), up: el('button.cuenta-tab', { type: 'button' }, 'Crear cuenta') };
-  let mode = 'in';
-  const setMode = (m) => {
-    mode = m;
-    err.textContent = '';
-    note.textContent = '';
-    tabs.in.setAttribute('aria-pressed', String(m === 'in'));
-    tabs.up.setAttribute('aria-pressed', String(m === 'up'));
-    nameField.hidden = m !== 'up';
-    forgot.hidden = m !== 'in';
-    pass.autocomplete = m === 'up' ? 'new-password' : 'current-password';
-    pass.placeholder = m === 'up' ? 'Al menos 8 caracteres' : '';
-    submit.textContent = m === 'up' ? 'Crear mi cuenta' : 'Entrar';
-  };
-  tabs.in.onclick = () => setMode('in');
-  tabs.up.onclick = () => setMode('up');
-  const form = el('form.cuenta-mail', { novalidate: true },
-    el('div.cuenta-tabs', { role: 'group', 'aria-label': 'Con tu correo' }, tabs.in, tabs.up),
-    nameField, field('Correo electrónico', email), passField,
-    el('div.cuenta-row', {}, submit, forgot), note);
-  const busy = (on) => { for (const x of [submit, forgot, tabs.in, tabs.up]) x.disabled = on; };
-
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    err.textContent = '';
-    note.textContent = '';
-    const em = email.value.trim(), pw = pass.value, nm = name.value.trim().replace(/\s+/g, ' ');
-    if (mode === 'up' && nm.length < 2) { err.textContent = 'Escribí tu nombre.'; name.focus(); return; }
-    if (!MAIL_RE.test(em)) { err.textContent = 'Revisá el correo: no parece válido.'; email.focus(); return; }
-    if (pw.length < (mode === 'up' ? 8 : 1)) { err.textContent = mode === 'up' ? 'La contraseña tiene que tener al menos 8 caracteres.' : 'Escribí tu contraseña.'; pass.focus(); return; }
-    busy(true);
-    try {
-      const { auth, A } = await fbAuth();
-      let user;
-      if (mode === 'up') {
-        user = (await A.createUserWithEmailAndPassword(auth, em, pw)).user;
-        setFb(true);
-        await A.updateProfile(user, { displayName: nm }).catch(() => {});
-        await A.sendEmailVerification(user, { url: location.origin + '/perfil/' }).catch((e) => console.warn('Verificación:', e.code));
-        trackEvent('cuenta_creada');
-      } else {
-        user = (await A.signInWithEmailAndPassword(auth, em, pw)).user;
-        setFb(true);
-      }
-      if (!user.emailVerified) { wrap.replaceChildren(verifyView(user, done)); return; }
-      done(await sessionFrom(user));
-    } catch (e) {
-      err.textContent = fbError(e);
-      busy(false);
-    }
-  });
-  forgot.onclick = async () => {
-    err.textContent = '';
-    note.textContent = '';
-    const em = email.value.trim();
-    if (!MAIL_RE.test(em)) { err.textContent = 'Escribí tu correo arriba y tocá de nuevo «Olvidé mi contraseña».'; email.focus(); return; }
-    busy(true);
-    try {
-      const { auth, A } = await fbAuth();
-      await A.sendPasswordResetEmail(auth, em, { url: location.origin + '/perfil/' });
-    } catch (e) {
-      if (!String(e.code || '').includes('user-not-found')) { err.textContent = fbError(e); busy(false); return; }
-    }
-    busy(false);
-    note.textContent = `Si hay una cuenta con ${em}, te llegó un correo para elegir una contraseña nueva (mirá también en «Spam»).`;
-  };
-  setMode('in');
-
-  wrap.append(slot, el('p.cuenta-or', {}, el('span', {}, 'o con tu correo')), form, err);
+  const trust = el('p.help.cuenta-trust', {}, '🔒 Entrás con tu cuenta de Google: solo nos comparte tu nombre y tu correo. Tu contraseña nunca pasa por esta web.');
+  wrap.append(slot, trust, err);
   return wrap;
 }
 
