@@ -1308,6 +1308,10 @@ const TREES = { desktop: 22, mobile: 14, ring: 31, spread: 5, scale: [0.6, 0.85]
 // cerco de pasto alto en el borde del campo (justo afuera de donde se puede caminar): en filas (cuántas en PC y en
 // celular), una mata cada `gap` metros; deja abierta la entrada al Ranking
 const HEDGE_TEX = 'models/pasto/pasto.webp';
+// césped del suelo: foto de Vecteezy hecha mosaico (crédito en legal.js); cada repetición cubre GROUND_TILE metros
+const GROUND_TEX = 'models/pasto/suelo.webp';
+const GROUND_TEX_MOBILE = 'models/pasto/suelo_movil.webp';
+const GROUND_TILE = 1.25;
 // aspect: alto/ancho de la imagen; size: ancho de cada mata en metros (el alto sale de la imagen: unos 2/3)
 const HEDGE = { ring: 26, rowGap: 0.8, rows: { desktop: 2, mobile: 1 }, gap: { desktop: 1.2, mobile: 1.4 }, aspect: 0.673,
   size: [2.3, 2.9], stretch: 1.6, tint: [0.62, 0.74, 0.45] }; // stretch: cuánto se estiran las matas hacia arriba
@@ -2038,6 +2042,36 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   const groundMat = QUALITY.mobile
     ? new THREE.MeshLambertMaterial({ ...groundTex, vertexColors: true, color: new THREE.Color(1.12, 1.12, 1.12) })
     : new THREE.MeshStandardMaterial({ ...groundTex, vertexColors: true, roughness: 1 });
+  // Foto de césped (tools/pasto/preparar_suelo.py): reemplaza a la dibujada en cuanto carga. Para que no se vean los
+  // cuadros que se repiten, cada punto mezcla la foto con otra copia girada y a otra escala; cuánto de cada una
+  // depende de un ruido suave del lugar (manchas de unos 6 m).
+  groundMat.onBeforeCompile = (shader) => {
+    cloudUniforms(shader); // sombra de las nubes que pasan
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', /* glsl */ `
+#ifdef USE_MAP
+      vec2 gq = vMapUv * 0.2;
+      vec2 gi = floor(gq), gf = fract(gq);
+      gf = gf * gf * (3.0 - 2.0 * gf);
+      #define GH(p) fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
+      float gn = mix(mix(GH(gi), GH(gi + vec2(1.0, 0.0)), gf.x), mix(GH(gi + vec2(0.0, 1.0)), GH(gi + vec2(1.0, 1.0)), gf.x), gf.y);
+      vec4 gA = texture2D(map, vMapUv);
+      vec4 gB = texture2D(map, mat2(0.8, 0.6, -0.6, 0.8) * vMapUv * 0.83 + vec2(0.31, 0.57));
+      diffuseColor *= mix(gA, gB, smoothstep(0.3, 0.7, gn));
+#endif
+`);
+  };
+  new THREE.TextureLoader().loadAsync(QUALITY.mobile ? GROUND_TEX_MOBILE : GROUND_TEX).then((tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(320 / GROUND_TILE, 320 / GROUND_TILE);
+    tex.anisotropy = QUALITY.mobile ? Math.min(maxAniso, 4) : maxAniso;
+    const old = groundMat.map;
+    groundMat.map = tex;
+    // de lejos la foto se ve como su color promedio, un verde seco claro: se oscurece y se lleva un poco al verde
+    // para que combine con las matas de pasto y los árboles
+    groundMat.color.multiply(new THREE.Color(0.8, 0.9, 0.66));
+    old.dispose();
+  }).catch(() => {}); // sin la foto queda el césped dibujado
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.receiveShadow = true;
   scene.add(ground);

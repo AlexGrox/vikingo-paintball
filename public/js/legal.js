@@ -76,6 +76,10 @@ export function legalFooter() {
       '; cerco de pasto: ', el('a', { href: 'https://sketchfab.com/3d-models/grass-51213ec9e95845ec95344819b798bfbc', target: '_blank', rel: 'noopener' }, '«Grass» de Cybertron B-127'),
       ' (', el('a', { href: 'https://creativecommons.org/licenses/by/4.0/deed.es', target: '_blank', rel: 'noopener' }, 'CC BY 4.0'),
       '), con uniforme, equipo, pose y animación modificados; árboles simplificados y pasto agrandado y teñido'),
+    // foto del césped del suelo del escenario (licencia gratuita de Vecteezy, que pide el crédito)
+    el('p.legal-who', {}, 'Césped del escenario: ',
+      el('a', { href: 'https://www.vecteezy.com/photo/47488900-grass-texture-high-detailed-texture-photo', target: '_blank', rel: 'noopener' }, '«Grass texture» de Konstantin Savusia en Vecteezy'),
+      ', hecha mosaico y teñida'),
     dataFiscalNode(site));
 }
 
