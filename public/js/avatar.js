@@ -426,6 +426,10 @@ export function dressFirstPerson(root, avatar) {
       // el arma es metálica (casi sin color propio): el color del avatar entra como un anodizado
       if (a.arma === 'negro') m.color.copy(base.color);
       else m.color.copy(linear(choice('arma', a.arma).hex, m.name === 'armaMetal' ? 9 : 11));
+    } else if (m.name === 'tolvaCuerpo' && base.map) {
+      // tolva con textura (la del modelo 3D): se pinta la textura, como los guantes
+      m.map = a.tolva === 'negro' ? base.map
+        : recolored(`fpTolva|${a.tolva}`, base.map, (src, out) => paint(src, out, solidLut(choice('tolva', a.tolva).hex), cachedRange(src, 'all')));
     } else if (m.name === 'tolvaCuerpo') {
       m.color.copy(a.tolva === 'negro' ? base.color : linear(choice('tolva', a.tolva).hex, 0.8));
     } else if (m.name === 'guante' && base.map) {

@@ -1114,6 +1114,9 @@ function markerFromTemplate(tpl, { hopper = true, hopperDetail = 1 } = {}) {
    manguera remote trenzada debajo de la empuñadura. Mismos ejes que buildMarker.
    ========================================================================== */
 const RIFLE_GLB = 'models/rifle_m4.glb';
+// tolva de la marcadora de primera persona: la de «Paintball Marker Spyder MR 100» de olgasardykova (CC BY 4.0, crédito
+// en legal.js), separada del modelo y con sus texturas horneadas a 1024 px (tools/marcadora/tolva_exportar.py)
+const HOPPER_GLB = 'models/tolva.glb';
 // en el archivo (m; cañón hacia +X con la boca en x = 0, arriba +Y): base del cuello de la tolva,
 // en el mismo lugar que en el jugador (adelante de la manija y metido 4 cm en el cajón)
 const RIFLE_HOPPER = { x: -0.4, y: -0.009 };
@@ -1189,7 +1192,11 @@ export function loadRifleTemplate() {
   if (!rifleTemplatePromise) {
     const hands = loadHands().catch((e) => { console.warn('Manos no disponibles', e); return null; });
     const logo = new THREE.TextureLoader().loadAsync(RIFLE_LOGO.src).catch(() => null);
-    rifleTemplatePromise = Promise.all([new GLTFLoader().loadAsync(RIFLE_GLB), hands, logo]).then(([gltf, handsTpl, logoTex]) => {
+    const hopperModel = new GLTFLoader().loadAsync(HOPPER_GLB).then((g) => {
+      g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.material.envMapIntensity = 1.2; } });
+      return g.scene;
+    }).catch((e) => { console.warn('Tolva no disponible', e); return null; }); // sin ella, queda la tolva dibujada
+    rifleTemplatePromise = Promise.all([new GLTFLoader().loadAsync(RIFLE_GLB), hands, logo, hopperModel]).then(([gltf, handsTpl, logoTex, hopperTpl]) => {
       gltf.scene.updateMatrixWorld(true);
       const metal = [], plastic = [];
       let grip = null;
@@ -1271,6 +1278,7 @@ export function loadRifleTemplate() {
         plastic: plasticGeo,
         logo: logoGeo,
         hopper: toMarker(RIFLE_HOPPER.x, RIFLE_HOPPER.y, 0),
+        hopperModel: hopperTpl,
         // la manguera sale del regulador de la garrafa, pegado debajo de la base de la empuñadura (primer punto), cuelga
         // un poco y sube hasta el borde de atrás del cargador
         hose: (() => {
@@ -1336,7 +1344,7 @@ export function rifleFromTemplate(tpl) {
   gun.add(new THREE.Mesh(tpl.metal, tpl.mats.metal), new THREE.Mesh(tpl.plastic, tpl.mats.plastic));
   // tolva: buildHopper pone la base del cuello en (0, HOPPER_BASE.y, HOPPER_BASE.z). Va corrida a la derecha del
   // tirador sobre un codo, para que se vean el alza y el guión del rifle
-  const hopper = buildHopper({ side: RIFLE_HOPPER_SIDE });
+  const hopper = buildHopper({ side: RIFLE_HOPPER_SIDE, model: tpl.hopperModel });
   hopper.position.set(0, tpl.hopper.y - 0.065, tpl.hopper.z);
   gun.add(hopper);
   // manguera remote de malla trenzada, con un racor en cada punta

@@ -72,10 +72,11 @@ export function legalFooter() {
       ', ', el('a', { href: 'https://sketchfab.com/models/31da25b50fb44f27bf6e56513688a4f3', target: '_blank', rel: 'noopener' }, '«Paintball Mask» de Lud985'),
       ' y ', el('a', { href: 'https://sketchfab.com/models/de142447b4d047bbb0311c2974520f1e', target: '_blank', rel: 'noopener' }, '«Low Poly Colt M4A1» de puresaltt'),
       '; manos: ', el('a', { href: 'https://sketchfab.com/3d-models/m4-fps-weapon-animations-pack-v1-662fc74dda2646cfb48fc610705768ef', target: '_blank', rel: 'noopener' }, '«M4 - FPS Weapon Animations Pack (v.1)» de BarcodeGames'),
+      '; tolva: ', el('a', { href: 'https://sketchfab.com/3d-models/paintball-marker-spyder-mr-100-f1d0ead2296b4f16b8d3f957c16ac8d2', target: '_blank', rel: 'noopener' }, '«Paintball Marker Spyder MR 100» de olgasardykova'),
       '; árboles: ', el('a', { href: 'https://sketchfab.com/3d-models/realistic-jungletree-f187036f6de64909afc2df66035ad82f', target: '_blank', rel: 'noopener' }, '«Realistic Jungletree» de Garecra'),
       '; cerco de pasto: ', el('a', { href: 'https://sketchfab.com/3d-models/grass-51213ec9e95845ec95344819b798bfbc', target: '_blank', rel: 'noopener' }, '«Grass» de Cybertron B-127'),
       ' (', el('a', { href: 'https://creativecommons.org/licenses/by/4.0/deed.es', target: '_blank', rel: 'noopener' }, 'CC BY 4.0'),
-      '), con uniforme, equipo, pose y animación modificados; árboles simplificados y pasto agrandado y teñido'),
+      '), con uniforme, equipo, pose y animación modificados; tolva separada de la marcadora y con texturas reducidas; árboles simplificados y pasto agrandado y teñido'),
     // foto del césped del suelo del escenario (licencia gratuita de Vecteezy, que pide el crédito)
     el('p.legal-who', {}, 'Césped del escenario: ',
       el('a', { href: 'https://www.vecteezy.com/photo/47488900-grass-texture-high-detailed-texture-photo', target: '_blank', rel: 'noopener' }, '«Grass texture» de Konstantin Savusia en Vecteezy'),

@@ -85,6 +85,8 @@ function hopperGeometry(wSeg, hSeg) {
 
 const elbowCache = new Map();
 const ELBOW_TOP = 0.135; // altura donde termina el codo (la tolva va sobre él)
+// tolva de modelo 3D: dónde queda la boca de su cuello (adentro de la abrazadera) y corrimiento hacia el cañón
+const HOPPER_MODEL_Y = 0.112, HOPPER_MODEL_Z = 0.01;
 /** Codo de alimentación: sale derecho del receptor, se dobla hacia el costado y vuelve a subir derecho hasta la tolva
  *  (curva en «S», como los codos de las marcadoras). side: corrimiento lateral de la tolva (+X = izquierda del tirador). */
 function elbowGeometry(side) {
@@ -103,8 +105,10 @@ function elbowGeometry(side) {
 /** Tolva negra opaca en forma de huevo inclinado hacia delante, con tapa gris arriba y atrás,
  *  montada sobre el receptor mediante un cuello corto (como la de la foto de referencia).
  *  detail: 1 = la de primera persona (muy lisa); valores menores, menos polígonos (para los soldados, que se ven chicos).
- *  side: si no es 0, la tolva va corrida hacia el costado sobre un codo (la de primera persona, para que se vean las miras). */
-export function buildHopper({ detail = 1, side = 0 } = {}) {
+ *  side: si no es 0, la tolva va corrida hacia el costado sobre un codo (la de primera persona, para que se vean las miras).
+ *  model: tolva de un modelo 3D (con la boca del cuello en su origen) que va en lugar del huevo dibujado; se monta en
+ *  la abrazadera de arriba del codo. */
+export function buildHopper({ detail = 1, side = 0, model = null } = {}) {
   const geo = hopperGeometry(Math.max(12, Math.round(96 * detail)), Math.max(8, Math.round(64 * detail)));
   const poly = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.62, metalness: 0.15 });
   const metal = new THREE.MeshStandardMaterial({ color: 0x232427, roughness: 0.36, metalness: 0.65 });
@@ -128,6 +132,13 @@ export function buildHopper({ detail = 1, side = 0 } = {}) {
   add(geo.clamp, poly, side, 0.13 + lift, 0);
   add(geo.screw, metal, side + 0.026, 0.13 + lift, 0);
 
+  if (model) {
+    const m = model.clone(); // (comparte geometría y material: avatar.js le pone el color del perfil a «tolvaCuerpo»)
+    m.position.set(side, HOPPER_MODEL_Y + lift, HOPPER_MODEL_Z);
+    h.add(m);
+    h.traverse((o) => o.isMesh && (o.castShadow = true));
+    return h;
+  }
   const tilt = new THREE.Group();
   tilt.position.set(side, 0.2 + lift, -0.005);
   tilt.rotation.x = geo.TILT; // + = el frente baja
