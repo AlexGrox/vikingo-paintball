@@ -78,6 +78,37 @@ function cabinFloor(x, z) {
   const k = Math.min(1, (inside + 0.25) / 0.25);
   return CABIN_HOUSE.base * k * k * (3 - 2 * k);
 }
+/** La cabaña para los jugadores de la computadora (en coordenadas del campo): puertas (un punto afuera y uno adentro),
+ *  lugares para pararse en cada ventana (face: hacia dónde mira, hacia afuera), esquinas para rodearla y si un punto
+ *  está adentro */
+function cabinForBots() {
+  const st = STATIONS.reservas, c = Math.cos(st.rot), s = Math.sin(st.rot);
+  const W = (lx, lz) => ({ x: st.prop[0] + lx * c + lz * s, z: st.prop[1] - lx * s + lz * c });
+  const face = (fx, fz) => Math.atan2(fx * c + fz * s, -fx * s + fz * c);
+  const { L, D, T, doors, windows } = CABIN_HOUSE;
+  const mid = ([a, b]) => (a + b) / 2;
+  const inZ = D / 2 - T - 0.55, inX = L / 2 - T - 0.55; // parado a 55 cm de la pared (con la marcadora asomando)
+  const spot = {
+    front: (m) => ({ ...W(m, inZ), face: face(0, 1) }),
+    back: (m) => ({ ...W(m, -inZ), face: face(0, -1) }),
+    left: (m) => ({ ...W(-inX, m), face: face(-1, 0) }),
+    right: (m) => ({ ...W(inX, m), face: face(1, 0) }),
+  };
+  return {
+    center: W(0, 0),
+    doors: [
+      // adelante, el punto de afuera queda más allá de la mesa del frasco: entra derecho entre el poste y la mesa
+      { out: W(mid(doors.front[0]), D / 2 + 2.7), in: W(mid(doors.front[0]), D / 2 - 0.95) },
+      { out: W(mid(doors.back[0]), -D / 2 - 0.75), in: W(mid(doors.back[0]), -D / 2 + 0.95) },
+    ],
+    windows: Object.entries(windows).flatMap(([key, list]) => list.map((w) => spot[key](mid(w)))),
+    corners: [W(5.1, -3.4), W(5.1, 4.7), W(-5.1, 4.7), W(-5.1, -3.4)],
+    inside(x, z) {
+      const dx = x - st.prop[0], dz = z - st.prop[1];
+      return Math.abs(dx * c - dz * s) < L / 2 && Math.abs(dx * s + dz * c) < D / 2;
+    },
+  };
+}
 /** Altura a la que se para un jugador: el terreno, o la tarima de la cabaña */
 const standHeight = (x, z) => terrainHeight(x, z) + cabinFloor(x, z);
 
@@ -2541,6 +2572,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     onBack: (who, unit) => teamApi.onEvent?.('back', { team: who, unit }),
     onFire: (unit, from, dir, color) => teamApi.onAIFire?.(unit, from, dir, color), // en línea: la anfitriona transmite los tiros de las IA
     covers: drumSpots,
+    cabin: cabinForBots(), // a veces entran a la cabaña a tirar desde las ventanas
     playerBody, // dónde está tu cuerpo (en la vista de atrás la cámara no está donde estás vos)
     sizes: { blue: TEAM_SIZE, red: TEAM_SIZE - 1 }, // en el rojo, vos sos uno
   });

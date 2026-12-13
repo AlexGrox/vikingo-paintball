@@ -98,6 +98,16 @@ const CIRCUIT = {
     [-3, -17], [6, -18.5], [15.5, -22], [23.5, -17.5], [26.5, -11.5, 'hold'], [28.5, -17.5], [20, -24.5], [6, -28.5]],
 };
 const HOLD_TIME = [2.5, 5];
+/* La cabaña: a veces uno entra por la puerta más cercana, se para en una ventana que da al otro equipo a tirar,
+   se agacha un rato detrás de la pared, vuelve a tirar y sale por la otra puerta. Los del rombo salen de la cinta
+   para eso y después vuelven; los del circuito, al pasar cerca. */
+const CABIN = {
+  chance: 0.18, near: 16, // del rombo: probabilidad al elegir el próximo lugar, si la cabaña está a menos de near m
+  routeChance: 0.5, routeNear: 10, // del circuito: al llegar a un punto a menos de routeNear m
+  max: 2, // cuántos a la vez adentro
+  stay: [3, 6], again: [2.5, 5], duck: [1.5, 3], // segundos tirando de pie, otra vez después de agacharse, agachado
+  cool: 30, // segundos hasta volver a pensar en ir
+};
 /* Dificultad de cada IA (se elige al agregarla): «media» es como jugó siempre. «difícil» copia cómo juega el dueño
    (partida grabada el 11/12/2026): tira de lejos y caminando, frena poco detrás de las cosas y no se mete hondo en el
    campo rival. «fácil» tarda en apuntar, tira de cerca y se queda más quieta. */
@@ -170,10 +180,11 @@ function buildCourse(groundHeight) {
  * @param {(team:'blue'|'red', by:'blue'|'red')=>void} o.onOut  eliminaron a un jugador de la computadora (by: equipo que tiró)
  * @param {(team:'blue'|'red')=>void} [o.onBack]  un jugador de la computadora recuperó la vida en su bandera
  * @param {{x:number, z:number, gap?:number}[]} [o.covers]  tachos y tarimas detrás de los que se agachan (gap: distancia del centro)
+ * @param {object} [o.cabin]  la cabaña: { center, doors: [{ out, in }], windows: [{ x, z, face }], corners: [{ x, z }], inside(x, z) }
  * @param {() => {a:THREE.Vector3, b:THREE.Vector3, r:number, aim:THREE.Vector3}} [o.playerBody]  tu cuerpo: segmento a-b de
  *   radio r (los impactos) y el punto al que apuntan; sin esto, una esfera un poco debajo de la cámara
  */
-export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack, onFire, covers = [], playerBody = null, sizes = { blue: 2, red: 1 } }) {
+export function createSquad({ scene, camera, colliders, solids, groundHeight, shadows = false, onSolidHit, onBurst, onPlayerHit, onOut, onBack, onFire, covers = [], cabin = null, playerBody = null, sizes = { blue: 2, red: 1 } }) {
   const nBlue = Math.min(sizes.blue, START.blue.length), nRed = Math.min(sizes.red, START.red.length);
   const units = [];
   let loading = null;
@@ -298,6 +309,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   /** Próximo punto mientras juega: a veces un tacho para agacharse; si no, un lugar dentro de su zona y del rombo,
       mejor cerca de algo que lo cubra */
   function pickGoal(u) {
+    if (tryCabin(u, CABIN.chance, CABIN.near)) return;
     if (Math.random() < (lv(u)?.hideChance ?? HIDE_CHANCE)) {
       const spot = pickCover(u);
       if (spot) { u.goal = spot; return; }
@@ -336,6 +348,83 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     }
     return { x: DIAMOND.cx, z: DIAMOND.cz };
   }
+  /* ---------------- cabaña ---------------- */
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  /** Puntos para ir de A a B rodeando la cabaña: [] si se puede derecho; si no, una o dos esquinas */
+  function around(a, b) {
+    if (pathClear(a.x, a.z, b.x, b.z)) return [];
+    let best = null, bestD = Infinity;
+    const cs = cabin.corners;
+    for (const c of cs) {
+      const d = dist(a, c) + dist(c, b);
+      if (d < bestD && pathClear(a.x, a.z, c.x, c.z) && pathClear(c.x, c.z, b.x, b.z)) { best = [c]; bestD = d; }
+    }
+    if (best) return best;
+    for (const c1 of cs) for (const c2 of cs) {
+      if (c1 === c2) continue;
+      const d = dist(a, c1) + dist(c1, c2) + dist(c2, b);
+      if (d < bestD && pathClear(a.x, a.z, c1.x, c1.z) && pathClear(c1.x, c1.z, c2.x, c2.z) && pathClear(c2.x, c2.z, b.x, b.z)) { best = [c1, c2]; bestD = d; }
+    }
+    return best || [];
+  }
+  const step = (p, extra) => ({ x: p.x, z: p.z, cab: true, ...extra });
+  /** Ventana libre que dé al otro equipo (o null si ya hay muchos adentro) */
+  function pickWindow(u) {
+    if (playing.filter((o) => o !== u && o.alive && o.plan).length >= CABIN.max) return null;
+    const foe = BASES[u.team === 'blue' ? 'red' : 'blue'];
+    const dx = foe.x - cabin.center.x, dz = foe.z - cabin.center.z, dl = Math.hypot(dx, dz) || 1;
+    let best = null, bestScore = -Infinity;
+    for (const w of cabin.windows) {
+      if (playing.some((o) => o !== u && o.alive && o.cabWin === w)) continue; // ocupada
+      const dot = (Math.sin(w.face) * dx + Math.cos(w.face) * dz) / dl;
+      if (dot < 0.1) continue; // da para el otro lado
+      const score = dot + R(0, 0.6);
+      if (score > bestScore) { bestScore = score; best = w; }
+    }
+    return best;
+  }
+  /** Tira los dados para ir a la cabaña (una vez cada CABIN.cool s como mucho); si va, arma el camino */
+  function tryCabin(u, chance, near) {
+    if (!cabin || u.cabCool > 0 || dist(u, cabin.center) > near) return false;
+    u.cabCool = CABIN.cool;
+    if (Math.random() >= chance) return false;
+    const w = pickWindow(u);
+    if (!w) return false;
+    const [d1, d2] = cabin.doors;
+    const [inD, outD] = dist(u, d1.out) <= dist(u, d2.out) ? [d1, d2] : [d2, d1]; // entra por la más cercana
+    u.cabWin = w;
+    u.free = true; // puede salir de la cinta
+    u.plan = [
+      ...around(u, inD.out).map((p) => step(p)), step(inD.out), step(inD.in),
+      step(w, { win: w }),
+      step(outD.in), step(outD.out),
+    ];
+    if (!u.route) { // los del rombo vuelven a la cinta
+      const [x, z] = clampToDiamond(outD.out.x, outD.out.z, 1.2);
+      u.plan.push(...around(outD.out, { x, z }).map((p) => step(p)), step({ x, z }, { back: true }));
+    }
+    u.goal = null;
+    return true;
+  }
+  /** Terminó (o se trabó): si quedó adentro, sale por la puerta más cercana; si no, sigue jugando */
+  function endCabin(u) {
+    u.goal = null;
+    u.winT = u.winNext = 0;
+    u.cabWin = null;
+    if (cabin.inside(u.x, u.z)) { u.plan = exitPlan(u); return; }
+    u.plan = null;
+    u.cabCool = CABIN.cool;
+    if (u.route) { nearestWaypoint(u); return; }
+    if (inDiamond(u.x, u.z, 0.2)) { u.free = false; return; }
+    const [x, z] = clampToDiamond(u.x, u.z, 1.2);
+    u.plan = [step({ x, z }, { back: true })];
+  }
+  /** Desde adentro: a la puerta más cercana y afuera */
+  function exitPlan(u) {
+    const d = cabin.doors.reduce((a, b) => (dist(u, a.in) <= dist(u, b.in) ? a : b));
+    return [step(d.in), step(d.out)];
+  }
+
   const you = { x: 0, z: 0, on: false }; // dónde estás vos (para no atravesarte)
   /** Lo empuja fuera de los demás jugadores (los que se ven en el campo y vos). Devuelve con quién chocó de frente
       estando ese otro quieto o agachado (para que se dé vuelta), o null */
@@ -359,6 +448,7 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   function bounce(u) {
     if (u.bumpT > 0) return;
     u.bumpT = BUMP_WAIT;
+    if (u.plan) return; // yendo a la cabaña o saliendo: sigue (el empujón ya lo corrió)
     if (u.route) {
       const n = u.route.length, from = (u.wp - 2 + n * 2) % n; // el punto del que venía
       u.route = [...u.route].reverse();
@@ -539,6 +629,9 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     u.alive = false;
     u.hideT = u.standT = 0;
     u.outT = 0;
+    if (u.plan) u.exitPlan = cabin.inside(u.x, u.z) ? exitPlan(u) : null; // eliminado en la cabaña: sale por la puerta
+    u.plan = u.cabWin = null;
+    u.winT = u.winNext = 0;
     u.target = null;
     u.goal = null;
     u.walking = false;
@@ -551,6 +644,8 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
   /** Llegó a su bandera: recupera la vida y vuelve a jugar */
   function revive(u) {
     u.alive = true;
+    u.free = !!u.route0; // (si había salido de la cinta para ir a la cabaña)
+    u.exitPlan = null;
     u.safe = BACK_SAFE;
     u.goal = null;
     u.target = null;
@@ -569,14 +664,28 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     u.bumpT = Math.max(0, (u.bumpT || 0) - dt);
     if (u.alive) {
       u.safe = Math.max(0, u.safe - dt);
+      u.cabCool = Math.max(0, (u.cabCool || 0) - dt);
       if (u.hideT > 0) {
         // agachado detrás de un tacho: quieto, de cara al otro equipo; al terminar se levanta y sigue
         u.heading += angDiff(u.hideFace, u.heading) * Math.min(1, dt * 6);
-        if ((u.hideT -= dt) <= 0) { u.s.crouch(false); u.standT = 0.45; }
+        if ((u.hideT -= dt) <= 0) {
+          u.s.crouch(false);
+          u.standT = 0.45;
+          if (u.winNext) { u.winT = u.winNext; u.winNext = 0; } // en la ventana: se levanta a tirar otra vez
+        }
       } else if (u.standT > 0) {
         u.standT -= dt; // terminando de levantarse
+      } else if (u.winT > 0) {
+        // en la ventana de la cabaña: de pie, mirando afuera (tira a lo que ve); después se agacha detrás de la pared
+        u.heading += angDiff(u.cabWin.face, u.heading) * Math.min(1, dt * 6);
+        if ((u.winT -= dt) <= 0) {
+          if (u.winNext) { u.hideT = R(CABIN.duck[0], CABIN.duck[1]); u.hideFace = u.cabWin.face; u.s.crouch(true); }
+          else u.goal = null; // listo: sigue el camino de salida
+        }
+      } else if (!u.goal && u.plan) {
+        if (u.plan.length) { u.goal = u.plan.shift(); u.goal.max = 4 + dist(u, u.goal) / 1.2; u.goalT = 0; } else endCabin(u);
       } else if (!u.goal && u.route) {
-        nextWaypoint(u);
+        if (!tryCabin(u, CABIN.routeChance, CABIN.routeNear)) nextWaypoint(u);
       } else if (!u.goal) {
         pickGoal(u);
         // si no encuentra adónde ir (o no avanza), sale a un punto libre cercano
@@ -584,9 +693,25 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         if (u.idleT > 1.5) { u.goal = escape(u); u.idleT = 0; }
         u.goalT = 0;
       }
-      if (u.goal && !(u.hideT > 0) && !(u.standT > 0)) {
+      if (u.goal && !(u.hideT > 0) && !(u.standT > 0) && !(u.winT > 0)) {
         const dx = u.goal.x - u.x, dz = u.goal.z - u.z, d = Math.hypot(dx, dz);
-        if (u.route && (d < 0.5 || (u.goalT += dt) > 12)) {
+        const near = u.goal.win ? 0.12 : 0.35; // en la ventana, justo en el medio
+        if (u.goal.cab && (d < near || (u.goalT += dt) > u.goal.max)) {
+          // camino de la cabaña: al llegar a cada punto pasa al siguiente; si se trabó (tarda mucho más que lo normal
+          // para ese tramo), lo deja
+          const g = u.goal;
+          u.goal = null;
+          if (d >= near) endCabin(u);
+          else if (g.back) { u.plan = null; u.free = false; } // de vuelta en la cinta
+          else if (g.win) {
+            u.winT = R(CABIN.stay[0], CABIN.stay[1]);
+            u.winNext = Math.random() < 0.65 ? R(CABIN.again[0], CABIN.again[1]) : 0; // a veces se agacha y vuelve a tirar
+          }
+        } else if (u.goal.cab) {
+          stepTo(u, u.goal, u.speed * dt);
+          pace = u.speed;
+          u.heading += angDiff(Math.atan2(dx, dz), u.heading) * Math.min(1, dt * 7);
+        } else if (u.route && (d < 0.5 || (u.goalT += dt) > 12)) {
           // circuito: al llegar sigue al próximo punto (o se agacha un rato, de cara al medio del campo);
           // si en 12 s no llegó (trabado), pasa al siguiente
           if (u.goal.hold && d < 0.5) {
@@ -658,16 +783,25 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
           u.z = spot.z;
           revive(u);
         } else {
-          // si en 3 s no se acercó medio metro a la bandera, prueba por otro lado
-          if (toSpot < u.bestD - 0.5) { u.bestD = toSpot; u.stuckT = 0; } else u.stuckT += dt;
-          if (u.stuckT > 3) {
-            u.goal = escape(u);
-            u.routeT = 2.5;
+          if (u.exitPlan?.length && dist(u, u.exitPlan[0]) < 0.35) u.exitPlan.shift();
+          if (u.exitPlan?.length) {
+            // eliminado adentro de la cabaña: primero sale por la puerta más cercana
+            u.goal = u.exitPlan[0];
+            u.routeT = 0;
             u.stuckT = 0;
             u.bestD = toSpot;
-          } else if ((u.routeT -= dt) <= 0 || !u.goal || Math.hypot(u.goal.x - u.x, u.goal.z - u.z) < 0.4) {
-            u.goal = routeTo(u, spot.x, spot.z) || escape(u);
-            u.routeT = 1;
+          } else {
+            // si en 3 s no se acercó medio metro a la bandera, prueba por otro lado
+            if (toSpot < u.bestD - 0.5) { u.bestD = toSpot; u.stuckT = 0; } else u.stuckT += dt;
+            if (u.stuckT > 3) {
+              u.goal = escape(u);
+              u.routeT = 2.5;
+              u.stuckT = 0;
+              u.bestD = toSpot;
+            } else if ((u.routeT -= dt) <= 0 || !u.goal || Math.hypot(u.goal.x - u.x, u.goal.z - u.z) < 0.4) {
+              u.goal = routeTo(u, spot.x, spot.z) || escape(u);
+              u.routeT = 1;
+            }
           }
           const dx = u.goal.x - u.x, dz = u.goal.z - u.z;
           pace = u.s.walkSpeed();
@@ -715,6 +849,10 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
         u.safe = 0;
         u.hideT = u.standT = 0;
         u.lastCover = null;
+        u.plan = u.exitPlan = u.cabWin = null;
+        u.winT = u.winNext = 0;
+        u.cabCool = R(6, 20); // no salen todos a la cabaña apenas empieza
+        u.free = !!u.route0;
         u.walking = false;
         u.goal = null;
         u.target = null;
@@ -799,6 +937,8 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     /** Para las pruebas automáticas: los jugadores de la computadora y los obstáculos */
     testUnits: () => units,
     testColliders: () => colliders,
+    /** Para las pruebas automáticas: manda a ese jugador a la cabaña ya mismo (si hay ventana libre) */
+    testCabin: (u) => { u.cabCool = 0; u.goal = null; u.hideT = u.standT = 0; return tryCabin(u, 1, Infinity); },
     /** Para las pruebas automáticas: tramos del circuito y lugares de salida que chocan con algo */
     routeCheck: () => {
       const bad = [];
@@ -814,6 +954,6 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
       return bad;
     },
     /** Para las pruebas automáticas: dónde está cada uno y cuántas bolas tiró */
-    debug: () => ({ time, shots: { ...shots }, units: units.map((u) => ({ team: u.team, x: +u.x.toFixed(1), z: +u.z.toFixed(1), alive: u.alive, aiming: !!u.target, seen: u.seen, hiding: u.hideT > 0 })) }),
+    debug: () => ({ time, shots: { ...shots }, units: units.map((u) => ({ team: u.team, x: +u.x.toFixed(1), z: +u.z.toFixed(1), alive: u.alive, aiming: !!u.target, seen: u.seen, hiding: u.hideT > 0, cabin: u.plan ? (u.winT > 0 ? 'ventana' : 'camino') : null })) }),
   };
 }
