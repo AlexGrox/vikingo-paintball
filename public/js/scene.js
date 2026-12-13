@@ -38,11 +38,13 @@ const SHOP_REACH = 1.1; // metros por delante del mostrador (además de lo que o
 const CABIN_HOUSE = {
   L: 8, D: 4.6, H: 2.4, base: 0.25, T: 0.2, // largo, ancho, alto de las paredes, alto del piso, grosor
   door: 2.0, // alto de las puertas
-  win: [0.95, 1.75], // ventanas: desde y hasta qué altura del piso (de pie se tira por la ventana; agachado, la pared te cubre)
+  win: [1.05, 2.05], // ventanas: desde y hasta qué altura del piso (de pie se tira por la ventana; agachado, la pared te cubre)
   doors: { left: [[-0.65, 0.65]], right: [[-0.65, 0.65]] }, // 1,3 m de ancho: pasan cómodos
-  windows: { front: [[-3.1, -2.1], [-0.5, 0.5], [2.1, 3.1]], back: [[-3.1, -2.1], [-0.5, 0.5], [2.1, 3.1]] },
+  windows: { front: [[-3.4, -1.9], [-0.75, 0.75], [1.9, 3.4]], back: [[-3.4, -1.9], [-0.75, 0.75], [1.9, 3.4]] }, // de 1,5 m
   porch: { hx: 4.5, z0: -2.7, z1: 3.7 }, // tarima (el piso): se pisa a la altura de base
 };
+// cartel «Reservas» delante de la cabaña: centro (x de la casa) y distancia entre los postes
+const CABIN_SIGN = { x: -2.05, span: 2.6 };
 /** Piezas de las paredes de la cabaña (sin los huecos), en coordenadas de la casa: { x, y, z, w, h, d, low }
  *  (centro y medidas; low: arranca en el piso, es lo que frena al caminar) */
 function cabinWalls() {
@@ -1773,8 +1775,10 @@ function buildStations({ scene, woodMat, logMat, solid }) {
       g.add(b);
     }
     // cartel de la sección sobre postes
-    signPosts(g, -1.2, D / 2 + 1.9, 2.9, 2.4, logMat);
-    slot(g, 'reservas', -1.2, 2.25, D / 2 + 1.95, 2.2);
+    // cartel medio metro más alto que los demás y con los postes en los bordes de las ventanas: así no tapa la
+    // vista desde la cabaña
+    signPosts(g, CABIN_SIGN.x, D / 2 + 1.9, 3.4, CABIN_SIGN.span, logMat);
+    slot(g, 'reservas', CABIN_SIGN.x, 2.75, D / 2 + 1.95, 2.2);
     mergeStatic(g);
     place(g, 'reservas');
   }
@@ -2759,7 +2763,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const tz = CABIN_HOUSE.D / 2 + 1.25;
     const t = world(2.3, tz);
     colliders.push(...boxColliders(t.x, t.z, 0.85, 0.4, st.rot, 0.4)); // mesa
-    for (const [lx, lz, r] of [[-2.7, CABIN_HOUSE.D / 2 + 1.1, 0.36], [-3.4, CABIN_HOUSE.D / 2 + 0.6, 0.36], [-2.4, CABIN_HOUSE.D / 2 + 1.9, 0.12], [0, CABIN_HOUSE.D / 2 + 1.9, 0.12]]) {
+    for (const [lx, lz, r] of [[-2.7, CABIN_HOUSE.D / 2 + 1.1, 0.36], [-3.4, CABIN_HOUSE.D / 2 + 0.6, 0.36],
+      [CABIN_SIGN.x - CABIN_SIGN.span / 2, CABIN_HOUSE.D / 2 + 1.9, 0.12], [CABIN_SIGN.x + CABIN_SIGN.span / 2, CABIN_HOUSE.D / 2 + 1.9, 0.12]]) {
       colliders.push({ ...world(lx, lz), r }); // barriles y postes del cartel
     }
   }
@@ -3353,9 +3358,12 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
   /* ----- vista y postura: en primera persona ('fp') o desde atrás de tu soldado ('tp'), y agachado -----
      Agachado no se camina: la cámara (o tu soldado) baja detrás del tacho o la tarima y las bolas que pasan por
      encima no te pegan. Volver a moverte te levanta (si ya venías moviéndote al agacharte, primero hay que soltar). */
-  const VIEW = { mode: 'fp', crouch: false, crouchHold: false, crouchK: 0, camDist: 0 };
+  const VIEW = { mode: 'fp', crouch: false, crouchHold: false, crouchK: 0, camDist: 0, eyeK: 1 };
   try { if (localStorage.getItem('vp_vista') === 'tp') VIEW.mode = 'tp'; } catch { /* sin almacenamiento */ }
-  const CROUCH_DROP = 0.5; // la cámara baja 50 cm al agacharte (primera persona)
+  // primera persona: los ojos a 1,65 m del piso, como un adulto (el soldado mide 1,90 con el casco). La portada mira
+  // desde más abajo (HOME_POS); al empezar a caminar la vista sube de a poco
+  const EYE = 1.65;
+  const CROUCH_DROP = 0.65; // agachado, los ojos quedan a 1 m (debajo del marco de las ventanas de la cabaña)
   const COVER_NEAR = 1.8; // a esta distancia de un tacho o una tarima se ofrece agacharse (celular)
   // cámara de la vista de atrás: por encima del hombro derecho, mirando hacia donde apunta la mira
   const TP = { back: 2.6, side: 0.55, up: 0.28, head: 1.6, headLow: 1.0, minDist: 0.5 };
@@ -3421,19 +3429,13 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       En primera persona es como siempre: una esfera un poco debajo de la cámara (que baja al agacharte). */
   const body = { a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0.34, aim: new THREE.Vector3() };
   function playerBody() {
-    if (tpOn()) {
-      const g = standHeight(WALK.x, WALK.z), k = VIEW.crouchK;
-      const j = JUMP.y - JUMP.dip;
-      body.a.set(WALK.x, g + 0.4 + j, WALK.z);
-      body.b.set(WALK.x, g + 1.45 - 0.75 * k + j, WALK.z);
-      body.aim.set(WALK.x, g + 1.15 - 0.55 * k + j, WALK.z);
-      body.r = 0.3;
-    } else {
-      body.a.copy(camera.position).y -= 0.15;
-      body.b.copy(body.a).y += 0.001; // (un segmento sin largo confunde al cálculo de distancia)
-      body.aim.copy(body.a);
-      body.r = 0.34;
-    }
+    // el mismo cuerpo en primera persona y desde atrás (y el mismo que el de los jugadores en línea)
+    const g = standHeight(WALK.x, WALK.z), k = VIEW.crouchK;
+    const j = JUMP.y - JUMP.dip;
+    body.a.set(WALK.x, g + 0.4 + j, WALK.z);
+    body.b.set(WALK.x, g + 1.45 - 0.75 * k + j, WALK.z);
+    body.aim.set(WALK.x, g + 1.15 - 0.55 * k + j, WALK.z);
+    body.r = 0.3;
     return body;
   }
   /** ¿Hay un tacho o una tarima al lado? */
@@ -3578,7 +3580,9 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     camera.quaternion.setFromEuler(walkEuler.set(WALK.pitch, WALK.yaw, 0, 'YXZ'));
     if (VIEW.mode !== 'tp') {
       const bob = JUMP.t >= 0 ? 0 : Math.sin(WALK.bob) * 0.028 * Math.min(1, speed / 2);
-      camera.position.set(x, HOME_POS.y + g - CROUCH_DROP * VIEW.crouchK + JUMP.y - JUMP.dip + bob, z);
+      VIEW.eyeK = Math.min(1, VIEW.eyeK + dt * 1.6);
+      const eye = HOME_POS.y + (EYE - HOME_POS.y) * VIEW.eyeK * VIEW.eyeK * (3 - 2 * VIEW.eyeK);
+      camera.position.set(x, eye + g - CROUCH_DROP * VIEW.crouchK + JUMP.y - JUMP.dip + bob, z);
       VIEW.camDist = 0;
       return;
     }
@@ -3608,6 +3612,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     WALK.pitch = HOME_PITCH;
     VIEW.crouch = VIEW.crouchHold = false;
     VIEW.crouchK = 0;
+    VIEW.eyeK = 0; // sale de la altura de la portada y sube a la de los ojos
     JUMP.t = -1;
     JUMP.y = JUMP.dip = JUMP.w = 0;
     me.heading = WALK.yaw + Math.PI;
