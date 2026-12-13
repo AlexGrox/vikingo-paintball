@@ -18,6 +18,10 @@ const TOUCH = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)
 const AIM_SENS = 0.0046; // radianes de giro por píxel que se desliza el dedo
 const MOUSE_SENS = 0.0022; // ídem por píxel de movimiento del ratón
 const KEY_LOOK = 1.7; // rad/s al girar con las flechas
+// celular: con el dedo llevado hacia un costado del círculo de apuntar se sigue girando hasta soltarlo (o volver al
+// centro): desde EDGE_TURN del recorrido del botón empieza a girar, y en el borde gira a EDGE_RATE (rad/s)
+const EDGE_TURN = 0.55;
+const EDGE_RATE = 2.6;
 const DEADZONE = 0.14;
 const MOVED_PX = 10; // más que esto desde que se apoya el dedo = se está apuntando (no es un toque)
 const TAP_MS = 250; // un toque corto dispara un tiro
@@ -264,6 +268,15 @@ export function initWalk({ scene, home, button, onStart }) {
     if (document.body.classList.contains('in-section')) { walk.halt(); return; } // se abrió una página: el recorrido termina
     if (ui) drawCrouch();
     const a = state.aim;
+    if (a) {
+      // dedo hacia un costado: giro continuo (mientras gira no cuenta como «dedo quieto», que dispara ráfagas)
+      const side = (a.lx - a.x0) / a.max;
+      const k = Math.min(1, (Math.abs(side) - EDGE_TURN) / (1 - EDGE_TURN));
+      if (k > 0) {
+        walk.look(-Math.sign(side) * EDGE_RATE * k * k * dt, 0);
+        a.lastMove = now;
+      }
+    }
     if (a && now - a.lastMove > HOLD_MS && now - state.lastFire > FIRE_EVERY) fire(now); // dedo quieto: ráfaga
   }
   function fire(now = performance.now()) {
@@ -321,7 +334,8 @@ export function initWalk({ scene, home, button, onStart }) {
       if (state.aim) return;
       e.preventDefault();
       const now = performance.now();
-      state.aim = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, t0: now, lastMove: now, moved: false };
+      state.aim = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, t0: now, lastMove: now, moved: false,
+        max: pad.getBoundingClientRect().width * 0.34 }; // max: recorrido del botón (px)
       pad.setPointerCapture(e.pointerId);
       pad.classList.add('on');
     });
