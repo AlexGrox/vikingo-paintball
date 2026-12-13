@@ -37,7 +37,7 @@ const SHOP_REACH = 1.1; // metros por delante del mostrador (además de lo que o
    Huecos de cada pared: [desde, hasta] a lo largo de la pared (adelante y atrás: x; costados: z). */
 const CABIN_HOUSE = {
   L: 8, D: 4.6, H: 2.4, base: 0.25, T: 0.2, // largo, ancho, alto de las paredes, alto del piso, grosor
-  door: 2.0, // alto de las puertas
+  door: 2.3, // alto de las puertas (casi hasta el techo: desde adentro se ve al enemigo por la puerta)
   win: [1.05, 2.05], // ventanas: desde y hasta qué altura del piso (de pie se tira por la ventana; agachado, la pared te cubre)
   doors: { left: [[-0.65, 0.65]], right: [[-0.65, 0.65]] }, // 1,3 m de ancho: pasan cómodos
   windows: { front: [[-3.4, -1.9], [-0.75, 0.75], [1.9, 3.4]], back: [[-3.4, -1.9], [-0.75, 0.75], [1.9, 3.4]] }, // de 1,5 m
