@@ -161,6 +161,7 @@ export function renderPerfil(b, ctx = {}) {
         tile(t.bajas, 'bajas tuyas'),
         tile(t.puntos, 'puntos'),
         tile(t.mejor, 'mejor puntaje'),
+        t.corazones > 0 ? tile(t.corazones, t.corazones === 1 ? '❤️ corazón del público' : '❤️ corazones del público') : null,
         t.segundos > 0 && t.segundos < 1e8 ? tile(fmtTime(t.segundos), 'tiempo jugado') : null,
         t.batallas ? null : el('p.help.perfil-none', {}, `Todavía no tenés batallas guardadas. Jugá «Jugar en equipo ${TEAM_SIZE} vs ${TEAM_SIZE}» desde la portada con tu cuenta y acá se van sumando.`),
       ].filter(Boolean));
@@ -170,12 +171,13 @@ export function renderPerfil(b, ctx = {}) {
       if (!list) { games.replaceChildren(el('p.help', {}, 'Cargando tus partidas…')); return; }
       if (!list.length) { games.replaceChildren(el('p.help', {}, 'Acá vas a ver tus últimas 20 batallas.')); return; }
       games.replaceChildren(el('div.table-wrap', {}, el('table.data.games-table', {},
-        el('thead', {}, el('tr', {}, ...['Fecha', 'Modo', 'Resultado', 'Bajas', 'Duración', 'Puntos'].map((h) => el('th', { scope: 'col' }, h)))),
+        el('thead', {}, el('tr', {}, ...['Fecha', 'Modo', 'Resultado', 'Bajas', '❤️', 'Duración', 'Puntos'].map((h) => el('th', { scope: 'col' }, h)))),
         el('tbody', {}, ...list.map((g) => el('tr', {},
           el('td', {}, fmtDate(g.fecha)),
           el('td', {}, g.modo === 'Con amigos' ? '👥 Con amigos' : '🤖 Solitario'),
           el('td', {}, el('span.game-res.' + resClass(g.resultado), {}, g.resultado)),
           el('td.num', {}, fmtInt(g.bajas)),
+          el('td.num', { title: 'Corazones que te mandaron los espectadores' }, g.corazones ? fmtInt(g.corazones) : '—'),
           el('td.num', {}, fmtTime(g.segundos)),
           el('td.num', {}, el('strong', {}, fmtInt(g.puntos)))))))));
     };

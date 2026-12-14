@@ -3,6 +3,7 @@
    (acción «ranking» del Apps Script). Dos vistas: «Este mes» e «Histórico».
    Orden: puntos, después ganadas, después tiempo jugado. Columnas: puesto, insignia,
    alias, soldado en miniatura, puntos, ganadas, partidas y tiempo jugado. Nunca el correo.
+   Abajo, «Los más queridos por el público»: los que más corazones recibieron de los espectadores.
    ========================================================================== */
 import { el } from './ui.js';
 import { gameRanking, rankIcon, getAccount, getProfile } from './cuenta.js';
@@ -90,8 +91,27 @@ function render(r) {
       el('th', { scope: 'col' }, 'Ganadas'), el('th', { scope: 'col' }, 'Partidas'), el('th', { scope: 'col' }, 'Tiempo jugado'))),
     el('tbody', {}, ...rows))));
   out.push(el('p.help.rk-note', {}, 'Orden: puntos; si empatan, partidas ganadas; si siguen empatados, tiempo jugado. Se actualiza cada 5 minutos.'));
+  out.push(...loved(r, mine));
   drawThumbs(thumbs);
   return out;
+}
+
+/** «Los más queridos por el público»: corazones que mandaron los espectadores en «Jugar online» */
+function loved(r, mine) {
+  const list = r.queridos || [];
+  const head = el('h3.rk-loved-title', {}, '❤️ Los más queridos por el público');
+  const help = el('p.help', {}, 'Los corazones los mandan los espectadores que miran las partidas públicas de «Jugar online».');
+  if (!list.length) {
+    return [head, help, el('p.empty', {}, r.vista === 'mes' ? 'Este mes todavía nadie recibió corazones.' : 'Todavía nadie recibió corazones.')];
+  }
+  let pos = 0;
+  return [head, help, el('ol.rk-loved', {}, ...list.map((f, i) => {
+    if (!i || list[i - 1].corazones !== f.corazones) pos = i + 1;
+    return el('li' + (mine && aliasKey(f.alias) === mine ? '.rk-me' : ''), {},
+      el('span.rk-pos', {}, pos <= 3 ? ['🥇', '🥈', '🥉'][pos - 1] : String(pos)),
+      el('span.rk-name', {}, el('span.rk-badge', { title: f.jerarquia || '', 'aria-label': f.jerarquia || '' }, rankIcon(f.jerarquia)), ' ', el('strong', {}, f.alias)),
+      el('span.rk-hearts', {}, '❤️ ' + n(f.corazones)));
+  }))];
 }
 
 /** Soldados en miniatura: un solo visor 3D saca la foto de cada avatar (los repetidos se reusan) */

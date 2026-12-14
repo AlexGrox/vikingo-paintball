@@ -573,7 +573,8 @@ async function saveBattle(g, abandoned, beacon = false) {
   const mineS = g.score[g.side], other = g.score[g.side === 'red' ? 'blue' : 'red'];
   const secs = abandoned ? Math.max(0, Math.round((serverNow() - g.room.empieza) / 1000)) : GAME_MS / 1000;
   if (beacon) return null; // al cerrar la página no se puede esperar la respuesta: no suma
-  const r = await battleEnd(token, { rojo: mineS, azul: other, propias: g.kills[g.me.uid] || 0, eliminado: g.deaths[g.me.uid] || 0, segundos: Math.min(secs, GAME_MS / 1000), abandonada: abandoned });
+  const r = await battleEnd(token, { rojo: mineS, azul: other, propias: g.kills[g.me.uid] || 0, eliminado: g.deaths[g.me.uid] || 0, segundos: Math.min(secs, GAME_MS / 1000), abandonada: abandoned,
+    corazones: g.hearts[g.me.uid] || 0 }); // los que le mandaron los espectadores
   return r.ok ? r : null;
 }
 

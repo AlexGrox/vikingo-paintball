@@ -76,6 +76,8 @@ const CONFIG = {
   PUNTOS: { BAJA: 100, GANAR: 300, EMPATE: 100, ELIMINADO: -50, MINUTO: 10, MAX_MINUTOS: 50 }, // la partida nunca da menos de 0
   RANKING_FILAS: 50,             // cuántos jugadores muestra el ranking del juego
   RANKING_CACHE: 300,            // segundos que se guarda el ranking ya calculado
+  MAX_CORAZONES: 500,            // corazones del público que cuenta una batalla «Con amigos» (tope creíble)
+  QUERIDOS_FILAS: 10,            // cuántos muestra «Los más queridos por el público»
   // Registro de partidas (todas, con o sin cuenta)
   HOJA_SOLITARIO: 'Partidas en solitario', // contra la computadora («Jugar en equipo»)
   HOJA_AMIGOS: 'Partidas con amigos',      // en línea («Jugar con amigos»)
@@ -253,6 +255,7 @@ function newPlayerRow(email, name) {
   for (let k = 2; k <= 10; k++) row[k] = 0;
   row[15] = rankFor(0);
   row[18] = 0;
+  row[22] = 0;
   return row;
 }
 
@@ -677,13 +680,13 @@ function notifyOwner(email, code, d, test) {
 
 /* ---------- juego en equipo: batallas y puntajes ---------- */
 const COLUMNAS_BATALLAS = ['Fecha', 'E-mail', 'Nombre', 'Resultado', 'Bajas propias', 'Bajas de su equipo', 'Bajas del equipo azul', 'Veces eliminado', 'Duración (s)', 'Puntos',
-  'Modo', 'Alias'];
+  'Modo', 'Alias', 'Corazones'];
 // columnas (desde 0): 0 fecha · 1 e-mail · 2 nombre · 3 resultado · 4 propias · 5 de su equipo · 6 del otro · 7 eliminado · 8 segundos · 9 puntos
-// · 10 modo («Solitario» o «Con amigos»; vacío en las viejas = Solitario) · 11 alias
+// · 10 modo («Solitario» o «Con amigos»; vacío en las viejas = Solitario) · 11 alias · 12 corazones que le mandaron los espectadores
 const COLUMNAS_JUGADORES = ['E-mail', 'Nombre', 'Batallas', 'Ganadas', 'Perdidas', 'Empates', 'Abandonadas', 'Bajas propias', 'Veces eliminado', 'Puntos', 'Mejor puntaje', 'Primera batalla', 'Última batalla', 'Alias', 'Personaje',
-  'Jerarquía', 'Forma de registro', 'Fecha de registro', 'Tiempo jugado', 'Promociones', 'UID', 'Inventario'];
+  'Jerarquía', 'Forma de registro', 'Fecha de registro', 'Tiempo jugado', 'Promociones', 'UID', 'Inventario', 'Corazones'];
 // columnas (desde 0): 0 e-mail · 1 nombre · 2 batallas … 10 mejor puntaje · 11 primera · 12 última · 13 alias · 14 personaje (JSON)
-// · 15 jerarquía · 16 forma de registro · 17 fecha de registro · 18 tiempo jugado (en días: formato horas) · 19 promociones · 20 UID · 21 inventario
+// · 15 jerarquía · 16 forma de registro · 17 fecha de registro · 18 tiempo jugado (en días: formato horas) · 19 promociones · 20 UID · 21 inventario · 22 corazones (total)
 
 /** Permiso de batalla: solo con sesión de Google (sin sesión se juega igual, pero no se guarda) */
 function batallaInicio(d) {
@@ -722,6 +725,8 @@ function batallaFin(d) {
   const blue = int(d.azul, teamMax);
   const own = Math.min(int(d.propias, ownMax), red); // las propias son parte de las del equipo
   const deaths = Math.min(int(d.eliminado, ownMax), blue);
+  // corazones del público: solo existen en las partidas «Con amigos» (los mandan los espectadores)
+  const hearts = b.modo === 'Con amigos' ? int(d.corazones, CONFIG.MAX_CORAZONES) : 0;
   const result = abandoned ? 'Abandonada' : red > blue ? 'Ganada' : red < blue ? 'Perdida' : 'Empate';
   const P = CONFIG.PUNTOS;
   const minutes = Math.min(P.MAX_MINUTOS, Math.floor(secs / 60) * P.MINUTO); // 10 por minuto jugado, hasta 50
@@ -730,16 +735,16 @@ function batallaFin(d) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    getBattlesSheet().appendRow([now, cell(b.email), cell(b.name), result, own, red, blue, deaths, secs, points, b.modo || 'Solitario', cell(b.alias || '')]);
-    const total = addToPlayer(b.email, b.name, result, own, deaths, points, now, secs);
-    return { ok: true, puntos: points, porMinutos: abandoned ? 0 : minutes, resultado: result, total: total };
+    getBattlesSheet().appendRow([now, cell(b.email), cell(b.name), result, own, red, blue, deaths, secs, points, b.modo || 'Solitario', cell(b.alias || ''), hearts]);
+    const total = addToPlayer(b.email, b.name, result, own, deaths, points, now, secs, hearts);
+    return { ok: true, puntos: points, porMinutos: abandoned ? 0 : minutes, resultado: result, corazones: hearts, total: total };
   } finally {
     lock.releaseLock();
   }
 }
 
 /** Suma la batalla a la fila de la cuenta en «Jugadores» (la crea la primera vez) */
-function addToPlayer(email, name, result, own, deaths, points, now, secs) {
+function addToPlayer(email, name, result, own, deaths, points, now, secs, hearts) {
   const sh = getPlayersSheet();
   const n = COLUMNAS_JUGADORES.length;
   const last = sh.getLastRow();
@@ -763,16 +768,17 @@ function addToPlayer(email, name, result, own, deaths, points, now, secs) {
   row[12] = now;
   row[15] = rankFor(row[9]);
   row[18] = (Number(row[18]) || 0) + (Number(secs) || 0) / 86400;
+  row[22] = num(22) + (Number(hearts) || 0);
   if (i >= 0) sh.getRange(i + 2, 1, 1, n).setValues([row]);
   else sh.appendRow(row);
   const before = rankFor(row[9] - points);
   return { batallas: row[2], ganadas: row[3], puntos: row[9], mejor: row[10], record: prevBattles > 0 && points > prevBest,
-    jerarquia: row[15], ascenso: row[15] !== before ? row[15] : '', siguiente: nextRank(row[9]) };
+    jerarquia: row[15], ascenso: row[15] !== before ? row[15] : '', siguiente: nextRank(row[9]), corazones: row[22] };
 }
 
 function getBattlesSheet() {
   const sh = headedSheet(CONFIG.HOJA_BATALLAS, COLUMNAS_BATALLAS, { A: 'dd/MM/yyyy HH:mm' });
-  // la hoja se creó antes de las columnas «Modo» y «Alias»: se agregan los encabezados (una sola vez)
+  // la hoja se creó antes de las columnas «Modo», «Alias» y «Corazones»: se agregan los encabezados (una sola vez)
   const n = COLUMNAS_BATALLAS.length;
   if (sh.getLastColumn() < n || sh.getRange(1, n).getValue() !== COLUMNAS_BATALLAS[n - 1]) {
     sh.getRange(1, 1, 1, n).setValues([COLUMNAS_BATALLAS]).setFontWeight('bold').setBackground('#e8b13a');
@@ -998,7 +1004,7 @@ function perfil(d) {
     registrado: !!(r && r[17]), // completó el registro (eligió su alias y aceptó la política de privacidad)
     jerarquia: rankFor(num(9)),
     totales: { batallas: num(2), ganadas: num(3), perdidas: num(4), empates: num(5), bajas: num(7), eliminado: num(8), puntos: num(9), mejor: num(10),
-      segundos: Math.round(num(18) * 86400) },
+      segundos: Math.round(num(18) * 86400), corazones: num(22) },
     siguiente: nextRank(num(9)),
     partidas: d.partidas ? lastBattles(email, 20) : undefined,
   };
@@ -1017,7 +1023,7 @@ function lastBattles(email, max) {
   return rows.map((r) => {
     const v = sh.getRange(r, 1, 1, COLUMNAS_BATALLAS.length).getValues()[0];
     return { fecha: v[0] instanceof Date ? v[0].getTime() : 0, modo: String(v[10] || 'Solitario'), resultado: String(v[3]),
-      bajas: Number(v[4]) || 0, eliminado: Number(v[7]) || 0, segundos: Number(v[8]) || 0, puntos: Number(v[9]) || 0 };
+      bajas: Number(v[4]) || 0, eliminado: Number(v[7]) || 0, segundos: Number(v[8]) || 0, puntos: Number(v[9]) || 0, corazones: Number(v[12]) || 0 };
   });
 }
 
@@ -1043,7 +1049,7 @@ function ranking(d) {
     let avatar = null;
     try { avatar = r[14] ? JSON.parse(String(r[14])) : null; } catch (e) { avatar = null; }
     people[String(r[0]).toLowerCase()] = { alias: String(r[13]).replace(/^'/, ''), jerarquia: rankFor(r[9]), avatar: avatar,
-      puntos: Number(r[9]) || 0, ganadas: Number(r[3]) || 0, batallas: Number(r[2]) || 0, segundos: bySecs(times[i][0]) };
+      puntos: Number(r[9]) || 0, ganadas: Number(r[3]) || 0, batallas: Number(r[2]) || 0, segundos: bySecs(times[i][0]), corazones: Number(r[22]) || 0 };
   });
   let list;
   if (vista === 'historico') {
@@ -1051,17 +1057,18 @@ function ranking(d) {
   } else {
     const sh = getBattlesSheet();
     const lb = sh.getLastRow();
-    const data = lb > 1 ? sh.getRange(2, 1, lb - 1, 10).getValues() : [];
+    const data = lb > 1 ? sh.getRange(2, 1, lb - 1, COLUMNAS_BATALLAS.length).getValues() : [];
     const sum = {};
     data.forEach((r) => {
       if (!(r[0] instanceof Date) || fmt(r[0], 'yyyyMM') !== mes) return;
       const e = String(r[1]).toLowerCase();
       if (!people[e]) return;
-      const s = sum[e] || (sum[e] = { alias: people[e].alias, jerarquia: people[e].jerarquia, avatar: people[e].avatar, puntos: 0, ganadas: 0, batallas: 0, segundos: 0 });
+      const s = sum[e] || (sum[e] = { alias: people[e].alias, jerarquia: people[e].jerarquia, avatar: people[e].avatar, puntos: 0, ganadas: 0, batallas: 0, segundos: 0, corazones: 0 });
       s.puntos += Number(r[9]) || 0;
       s.ganadas += r[3] === 'Ganada' ? 1 : 0;
       s.batallas += 1;
       s.segundos += Number(r[8]) || 0;
+      s.corazones += Number(r[12]) || 0;
     });
     list = Object.keys(sum).map((e) => sum[e]);
   }
@@ -1073,8 +1080,13 @@ function ranking(d) {
     if (!prev || prev.puntos !== p.puntos || prev.ganadas !== p.ganadas || prev.segundos !== p.segundos) pos = i + 1;
     p.pos = pos;
   });
+  // «Los más queridos por el público»: los que más corazones recibieron de los espectadores
+  const queridos = list.filter((p) => p.corazones > 0)
+    .sort((a, b) => b.corazones - a.corazones || b.puntos - a.puntos || a.alias.localeCompare(b.alias))
+    .slice(0, CONFIG.QUERIDOS_FILAS)
+    .map((p) => ({ alias: p.alias, jerarquia: p.jerarquia, corazones: p.corazones }));
   const res = { ok: true, vista: vista, mes: mes, total: list.length, filas: list.slice(0, CONFIG.RANKING_FILAS),
-    puestos: {}, actualizado: Date.now() };
+    queridos: queridos, puestos: {}, actualizado: Date.now() };
   // puesto de cada alias (para «Tu puesto» aunque no esté entre los primeros)
   list.forEach((p) => { res.puestos[aliasKey(p.alias)] = [p.pos, p.puntos]; });
   let txt = JSON.stringify(res);

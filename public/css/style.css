@@ -1147,6 +1147,13 @@ table.rk-table th { white-space: nowrap; }
 .rk-table td.rk-num:nth-child(3) { color: var(--accent); font-weight: 700; }
 table.data tr.rk-me { background: rgba(232,177,58,.12); }
 .rk-note { margin-top: 10px; }
+.rk-loved-title { margin: 28px 0 4px; font-size: 22px; }
+.rk-loved { list-style: none; margin: 10px 0 0; padding: 0; max-width: 520px; }
+.rk-loved li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+.rk-loved li.rk-me { background: rgba(232,177,58,.12); border-radius: 8px; }
+.rk-loved .rk-pos { flex: 0 0 2.4em; }
+.rk-loved .rk-name { flex: 1; }
+.rk-hearts { white-space: nowrap; font-weight: 700; color: #ff6b8a; font-variant-numeric: tabular-nums; }
 @media (max-width: 560px) {
   table.rk-table td, table.rk-table th { padding: 7px 6px; font-size: 15px; }
   .rk-who { min-width: 150px; gap: 7px; }

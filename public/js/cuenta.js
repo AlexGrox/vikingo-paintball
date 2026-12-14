@@ -526,7 +526,7 @@ export async function battleStart({ modo = 'solitario' } = {}) {
   return null;
 }
 
-/** Anota la batalla. data: { rojo, azul, propias, eliminado, segundos, abandonada }.
+/** Anota la batalla. data: { rojo, azul, propias, eliminado, segundos, abandonada, corazones (solo «Con amigos») }.
  *  Devuelve { ok, puntos, porMinutos, resultado, total: { batallas, ganadas, puntos, mejor, record, jerarquia, ascenso, siguiente } }
  *  o { ok: false, error }. ascenso: el nombre de la jerarquía nueva si subió. */
 export async function battleEnd(token, data) {
@@ -537,7 +537,8 @@ export async function battleEnd(token, data) {
     const p = getProfile(), acc = getAccount();
     if (r.ok && r.total && p && acc && p.email === acc.email) {
       setProfile({ ...p, jerarquia: r.total.jerarquia || p.jerarquia,
-        totales: { ...(p.totales || {}), batallas: r.total.batallas, ganadas: r.total.ganadas, puntos: r.total.puntos, mejor: r.total.mejor } });
+        totales: { ...(p.totales || {}), batallas: r.total.batallas, ganadas: r.total.ganadas, puntos: r.total.puntos, mejor: r.total.mejor,
+          corazones: r.total.corazones ?? (p.totales || {}).corazones } });
     }
     return r;
   } catch (e) {
@@ -547,7 +548,8 @@ export async function battleEnd(token, data) {
 
 /* ---------- ranking del juego ---------- */
 /** Ranking automático: vista 'mes' | 'historico'. Devuelve { ok, filas: [{ pos, alias, jerarquia, avatar, puntos,
- *  ganadas, batallas, segundos }], puestos: { claveAlias: [pos, puntos] }, total, mes } o lanza un error. */
+ *  ganadas, batallas, segundos, corazones }], queridos: [{ alias, jerarquia, corazones }], puestos: { claveAlias: [pos, puntos] }, total, mes }
+ *  o lanza un error. */
 export async function gameRanking(vista = 'mes') {
   const r = await api('ranking', { vista });
   // el registro todavía no tiene el ranking (Apps Script sin actualizar)
