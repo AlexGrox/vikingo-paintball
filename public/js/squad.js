@@ -907,6 +907,8 @@ export function createSquad({ scene, camera, colliders, solids, groundHeight, sh
     },
     /** Columna de luz sobre tu bandera (mientras estás eliminado) */
     showBeacon(on) { course.beacon.visible = !!on; },
+    /** Espectador de una partida en línea: la cinta y las zonas de las banderas, sin jugadores de la computadora */
+    showCourse(on) { if (active) return; course.group.visible = !!on; course.beacon.visible = false; },
     /** Para la mira: ¿el rayo toca a un jugador azul en juego? */
     hitTest(raycaster) {
       if (!active) return null;

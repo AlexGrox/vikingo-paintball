@@ -12,21 +12,26 @@
      como los demás jugadores. Si esa compu se va, el admin toma las IA desde donde estaban.
    - Al final: resultados con las bajas de cada jugador, los puntos de cada uno (con cuenta) y su ascenso;
      «Volver a la sala» (revancha) o «Salir al vestíbulo». El admin anota la partida en la planilla.
+   - Espectadores (startSpectate): cualquiera con cuenta mira una partida pública en juego sin participar: la cámara
+     sigue a un jugador desde atrás (◀ ▶ para cambiar) o muestra la cancha desde arriba; ve las bolitas, las bajas,
+     el reloj y el marcador. Con ❤️ le manda corazones al jugador que está mirando: suben sobre su cabeza para
+     todos, el jugador ve quién se los mandó y al final aparecen en la tabla de resultados. Los jugadores ven
+     cuántos miran («👁 3» al lado del marcador).
    La sala y sus avisos están en online.js; la pantalla del juego (reloj, marcador, bolitas), en team.js.
    ========================================================================== */
 import * as THREE from 'three';
 import { el, modal } from './ui.js';
 import { floatMessage } from './screen-splats.js';
-import { logEvent, who } from './eventlog.js';
+import { logEvent, who, clearEvents } from './eventlog.js';
 import { trackEvent } from './analytics.js';
 import { loadSoldier, SOLDIER_HEIGHT } from './soldier.js';
 import { dressAvatar } from './avatar.js';
 import { makeArrow, UNIT_R, inBaseZone } from './squad.js';
-import { startOnlineGame, setOnlineScore, endOnlineGame, refreshTeamButton } from './team.js';
+import { startOnlineGame, setOnlineScore, setOnlineViewers, endOnlineGame, refreshTeamButton } from './team.js';
 import { battleStart, battleEnd, matchStart, matchEnd, getAccount, rankOf, rankFind, rankIcon } from './cuenta.js';
 import { insigniaUrl } from './insignias.js';
 import { fbDb } from './fb.js';
-import { serverNow, GAME_MS } from './online.js';
+import { serverNow, GAME_MS, spectateRoom } from './online.js';
 
 const SEND_MS = 100; // 10 veces por segundo
 const IDLE_MS = 1000; // quieto: una vez por segundo
@@ -59,6 +64,7 @@ export async function startNetGame({ session, room, done, getScene, dismissWelco
     offs: [], puppets: new Map(), kills: {}, deaths: {}, outNow: new Set(), score: { red: 0, blue: 0 },
     names: {}, sides: {}, host: room.iaHost === me.uid, started: false, over: false, seen: new Set(),
     shotQ: new Map(), lastFlush: 0, claimed: new Map(), raf: 0, sendT: 0, lastSent: null, lastSentAt: 0, aiSent: new Map(),
+    hearts: {}, fanNames: {}, fx: [], heartMsg: {},
   };
   for (const j of room.todos) { g.names[j.uid] = j.alias; g.sides[j.uid] = SIDE[j.bando]; }
   // IA de la sala: ia_rojo_1… → la unidad k de ese equipo en squad.js (en orden)
@@ -112,6 +118,8 @@ export async function startNetGame({ session, room, done, getScene, dismissWelco
   const onPos = (s) => { if (s.key !== me.uid) g.puppets.get(s.key)?.push(s.val()); };
   g.offs.push(D.onChildAdded(posAll, onPos), D.onChildChanged(posAll, onPos),
     D.onChildRemoved(posAll, (s) => g.puppets.get(s.key)?.gone()));
+  // espectadores (cuántos miran y sus alias) y los corazones que mandan
+  watchFans(g, (n) => setOnlineViewers(n));
   // cambios en la sala: se fue alguien, cambió quién mueve las IA, se cerró
   g.offs.push(session.on('room', (r) => onRoom(g, r)));
   g.offs.push(session.on('gone', () => { if (current === g) { cleanup(g); endOnlineGame(); toast('La sala se cerró.'); done(); } }));
@@ -157,6 +165,7 @@ export async function startNetGame({ session, room, done, getScene, dismissWelco
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     for (const p of g.puppets.values()) p.update(dt, W.camera);
+    updateFx(g, dt);
     if (now - g.sendT >= SEND_MS) { g.sendT = now; sendMine(g, posRef); if (g.host) sendAI(g); }
     if (g.shotQ.size && now - g.lastFlush >= SHOT_FLUSH) flushShots(g);
     g.raf = requestAnimationFrame(loop);
@@ -366,6 +375,7 @@ function updatePuppet(p, dt, camera, W) {
   }
   p.tag.position.set(p.x, top + (p.arrow.visible ? 1.1 * kk : 0.1), p.z);
   p.tag.scale.set(0.7 * kk * p.tag.userData.aspect, 0.7 * kk, 1);
+  if (p.focus) { p.arrow.visible = false; p.tag.visible = false; } // el que sigue el espectador: su nombre ya está abajo
 }
 
 /** El jugador de otro equipo más cercano que toca el rayo o el tramo */
@@ -471,6 +481,7 @@ function onNetEvent(g, key, ev) {
 }
 
 function applyScore(g) {
+  if (g.spec) { g.drawHud?.(); return; }
   setOnlineScore({ red: g.score.red, blue: g.score.blue, mine: g.kills[g.me.uid] || 0, deaths: g.deaths[g.me.uid] || 0 });
   if (g.room.admin === g.me.uid || g.session.room()?.admin === g.me.uid) {
     clearTimeout(g.scoreT);
@@ -586,9 +597,13 @@ function cleanup(g) {
   t.net = null;
   t.onAIFire = null;
   t.squad.setRemotes(null);
-  g.D.remove(g.D.ref(g.db, `juego/${g.id}/pos/${g.me.uid}`)).catch(() => {});
-  g.D.onDisconnect(g.D.ref(g.db, `juego/${g.id}/pos/${g.me.uid}`)).cancel().catch(() => {});
-  removeEventListener('pagehide', g.onHide);
+  for (const x of g.fx) disposeFx(g, x);
+  g.fx.length = 0;
+  if (!g.spec) {
+    g.D.remove(g.D.ref(g.db, `juego/${g.id}/pos/${g.me.uid}`)).catch(() => {});
+    g.D.onDisconnect(g.D.ref(g.db, `juego/${g.id}/pos/${g.me.uid}`)).cancel().catch(() => {});
+  }
+  if (g.onHide) removeEventListener('pagehide', g.onHide);
   document.getElementById('net-countdown')?.remove();
   refreshTeamButton();
 }
@@ -610,11 +625,8 @@ function resultDialog(g, r, result, saved, amAdmin) {
   const title = { ganado: '🏆 ¡Ganó tu equipo!', perdido: `Ganó el equipo ${g.side === 'red' ? 'azul' : 'rojo'}`, empate: '¡Empate!' }[result];
   const row = (j) => el('tr' + (j.uid === g.me.uid ? '.me' : ''), {},
     el('td', {}, j.ia ? '🤖 ' : [badge(j.jerarquia), ' '], j.alias, j.uid === g.me.uid ? el('small', {}, ' (vos)') : ''),
-    el('td.num', {}, String(g.kills[j.uid] || 0)), el('td.num', {}, String(g.deaths[j.uid] || 0)));
-  const table = (bando) => el('div.net-res-side.' + (bando === 'rojo' ? 'red' : 'blue'), {},
-    el('h4', {}, bando === 'rojo' ? `Rojo · ${red} bajas` : `Azul · ${blue} bajas`),
-    el('table.games-table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Jugador'), el('th', {}, 'Bajas'), el('th', {}, 'Eliminado'))),
-      el('tbody', {}, ...r.todos.filter((j) => j.bando === bando).map(row))));
+    el('td.num', {}, String(g.kills[j.uid] || 0)), el('td.num', {}, String(g.deaths[j.uid] || 0)), el('td.num', {}, String(g.hearts[j.uid] || 0)));
+  const table = (bando) => resultTable(g, r, bando, row);
   const acc = getAccount();
   const save = el('p.battle-save', {}, acc ? 'Sumando tu partida…' : '');
   const promo = el('div.battle-rank');
@@ -652,5 +664,330 @@ function resultDialog(g, r, result, saved, amAdmin) {
   });
 }
 
+/** Tabla de un bando en los resultados (jugadores y espectadores): bajas, veces eliminado y corazones */
+function resultTable(g, r, bando, row) {
+  const sc = bando === 'rojo' ? g.score.red : g.score.blue;
+  return el('div.net-res-side.' + (bando === 'rojo' ? 'red' : 'blue'), {},
+    el('h4', {}, `${bando === 'rojo' ? 'Rojo' : 'Azul'} · ${sc} bajas`),
+    el('table.games-table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Jugador'), el('th', {}, 'Bajas'), el('th', {}, 'Eliminado'),
+      el('th', { title: 'Corazones que mandaron los espectadores' }, '❤️'))),
+    el('tbody', {}, ...r.todos.filter((j) => j.bando === bando).map(row))));
+}
+
+/* ---------- espectadores y corazones (para jugadores y espectadores) ---------- */
+/** Escucha quién mira (cb(cantidad)) y los corazones que llegan */
+function watchFans(g, cb) {
+  const { D, db, id } = g;
+  g.offs.push(D.onValue(D.ref(db, `juego/${id}/miran`), (s) => {
+    let n = 0;
+    s.forEach((c) => { n++; g.fanNames[c.key] = c.val()?.alias || g.fanNames[c.key] || ''; });
+    g.viewers = n;
+    cb?.(n);
+  }, () => {}));
+  g.offs.push(D.onChildAdded(D.ref(db, `juego/${id}/fans`), (s) => onFans(g, s.val()), () => {}));
+}
+function onFans(g, f) {
+  if (!f || typeof f.a !== 'string' || !(f.n > 0)) return;
+  const n = Math.min(20, f.n | 0);
+  g.hearts[f.a] = (g.hearts[f.a] || 0) + n;
+  g.drawHud?.();
+  if (g.over || (g.spec && f.de === g.me.uid)) return; // los tuyos ya subieron al tocar el botón
+  if (!g.spec && f.a === g.me.uid) {
+    // te los mandaron a vos: suben corazones en tu pantalla y el historial dice de quién (uno por espectador cada tanto)
+    heartBurst(n);
+    // los que manda seguidos un mismo espectador se juntan en un solo aviso
+    const agg = g.heartMsg[f.de] || (g.heartMsg[f.de] = { n: 0, t: 0 });
+    agg.n += n;
+    clearTimeout(agg.t);
+    agg.t = setTimeout(() => {
+      delete g.heartMsg[f.de];
+      if (current !== g) return;
+      const name = g.fanNames[f.de] || 'Un espectador';
+      logEvent(['❤️ ', el('strong', {}, name), agg.n === 1 ? ' te mandó un corazón' : ` te mandó ${agg.n} corazones`], 'good');
+    }, 2500);
+    return;
+  }
+  const p = g.puppets.get(f.a);
+  if (p) heartOver(g, p, n);
+}
+
+let heartTex = null;
+/** Corazón rojo dibujado (igual en todos los celulares: no depende de los emojis del sistema) */
+function heartTexture() {
+  if (heartTex) return heartTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const x = c.getContext('2d');
+  x.beginPath();
+  x.moveTo(32, 56);
+  x.bezierCurveTo(4, 36, 4, 10, 20, 10);
+  x.bezierCurveTo(27, 10, 31, 15, 32, 20);
+  x.bezierCurveTo(33, 15, 37, 10, 44, 10);
+  x.bezierCurveTo(60, 10, 60, 36, 32, 56);
+  x.closePath();
+  x.fillStyle = '#ff2d55';
+  x.fill();
+  x.lineWidth = 4;
+  x.strokeStyle = '#fff';
+  x.stroke();
+  heartTex = new THREE.CanvasTexture(c);
+  heartTex.colorSpace = THREE.SRGBColorSpace;
+  return heartTex;
+}
+/** Corazones que suben desde la cabeza de un jugador (los ven todos) */
+function heartOver(g, p, n) {
+  if (!p.shown || !p.holder) return;
+  const W = g.scene.world;
+  for (let i = 0; i < Math.min(6, n); i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: heartTexture(), transparent: true, depthWrite: false, fog: false, toneMapped: false }));
+    s.visible = false;
+    W.scene.add(s);
+    g.fx.push({ s, p, t: -i * 0.18, dur: 1.8, dx: (Math.random() - 0.5) * 0.8, dz: (Math.random() - 0.5) * 0.8 });
+  }
+}
+function updateFx(g, dt) {
+  const cam = g.scene.world.camera;
+  for (let i = g.fx.length - 1; i >= 0; i--) {
+    const f = g.fx[i];
+    f.t += dt;
+    if (f.t < 0) continue;
+    const k = f.t / f.dur;
+    if (k >= 1 || !f.p.holder) { disposeFx(g, f); g.fx.splice(i, 1); continue; }
+    const base = f.p.holder.position;
+    const dist = cam.position.distanceTo(base);
+    const size = Math.max(0.35, dist * 0.045) * (0.6 + 0.4 * Math.min(1, k * 4));
+    f.s.visible = true;
+    f.s.position.set(base.x + f.dx * k, base.y + SOLDIER_HEIGHT + 0.4 + k * 1.8, base.z + f.dz * k);
+    f.s.scale.setScalar(size);
+    f.s.material.opacity = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
+  }
+}
+function disposeFx(g, f) {
+  g.scene.world.scene.remove(f.s);
+  f.s.material.dispose();
+}
+/** Corazones que suben por tu pantalla (te los mandaron a vos) */
+function heartBurst(n) {
+  for (let i = 0; i < Math.min(8, n + 1); i++) {
+    const h = el('span.heart-fly', { 'aria-hidden': 'true' }, '❤️');
+    h.style.left = `${50 + (Math.random() - 0.5) * 30}%`;
+    h.style.animationDelay = `${i * 0.15}s`;
+    document.body.append(h);
+    setTimeout(() => h.remove(), 2600 + i * 150);
+  }
+}
+
+/* ---------- modo espectador ---------- */
+const TOUCH = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
+/** Mira una partida pública en juego (lo llama el vestíbulo, lobby.js). done(): volver a la lista de salas.
+ *  Lanza el error para mostrar si no se puede mirar. */
+export async function startSpectate({ roomId, done, getScene, dismissWelcome, startMusic, endMusic }) {
+  if (current) throw new Error('Ya estás en una partida.');
+  const scene = getScene();
+  if (!scene?.team || !scene.world || scene.mode !== 'home') throw new Error('Volvé a la portada para mirar la partida.');
+  const sess = await spectateRoom(roomId);
+  const room = sess.room();
+  const { db, D } = await fbDb();
+  const W = scene.world;
+  const g = current = {
+    spec: true, sess, room, done, scene, me: sess.me, side: null, id: roomId, D, db,
+    offs: [], puppets: new Map(), kills: {}, deaths: {}, outNow: new Set(), score: { red: 0, blue: 0 },
+    names: {}, sides: {}, host: false, started: false, over: false, seen: new Set(), claimed: new Map(), raf: 0,
+    hearts: {}, fanNames: {}, fx: [], heartMsg: {}, sentHearts: 0, pending: new Map(), follow: null, aerial: false, viewers: 0, endMusic,
+  };
+  for (const j of room.todos) { g.names[j.uid] = j.alias; g.sides[j.uid] = SIDE[j.bando]; }
+  for (const j of room.todos) addPuppet(g, W, j);
+  dismissWelcome?.();
+  const teamBtn = document.getElementById('team-btn');
+  if (teamBtn) teamBtn.hidden = true;
+  scene.team.spectate(true);
+  document.body.classList.add('spectating');
+  clearEvents();
+  specHud(g);
+  startMusic?.();
+  trackEvent('amigos_mirar', { tamano: room.tamano });
+  // avisos (bajas y tiros) desde el principio de la partida: así el marcador queda al día. Los de antes de entrar no
+  // se muestran (ni tiros ni historial): recién después de un momento
+  const evRef = D.ref(db, `juego/${roomId}/ev`);
+  g.offs.push(D.onChildAdded(D.query(evRef, D.orderByChild('t'), D.startAt(room.empieza - 10000)), (s) => onNetEvent(g, s.key, s.val())));
+  setTimeout(() => { if (current === g) g.started = true; }, 1500);
+  const posAll = D.ref(db, `juego/${roomId}/pos`);
+  const onPos = (s) => g.puppets.get(s.key)?.push(s.val());
+  g.offs.push(D.onChildAdded(posAll, onPos), D.onChildChanged(posAll, onPos), D.onChildRemoved(posAll, (s) => g.puppets.get(s.key)?.gone()));
+  watchFans(g, () => g.drawHud?.());
+  g.offs.push(sess.onRoom((r) => {
+    if (current !== g) return;
+    if (!r) { stopSpectate(g); toast('La sala se cerró.'); done(); return; }
+    if (r.estado !== 'juego' || r.ronda !== room.ronda) { finishSpectate(g); return; }
+    onRoom(g, r);
+  }));
+  // teclas: ← → cambian de jugador, espacio manda un corazón, V vista aérea, Esc sale
+  g.onKey = (e) => {
+    if (e.target?.closest?.('input, textarea, select, .modal, [role="dialog"]')) return;
+    const k = e.key.toLowerCase();
+    if (k === 'arrowleft' || k === 'a') { e.preventDefault(); nextPlayer(g, -1); }
+    else if (k === 'arrowright' || k === 'd') { e.preventDefault(); nextPlayer(g, 1); }
+    else if (k === ' ' || k === 'h') { e.preventDefault(); if (!e.repeat) sendHeart(g); }
+    else if (k === 'v') { e.preventDefault(); setAerial(g, !g.aerial); }
+    else if (k === 'escape') { e.preventDefault(); leaveSpectate(g); }
+  };
+  addEventListener('keydown', g.onKey);
+  let last = performance.now(), hudT = 0, heartT = 0;
+  const loop = (now) => {
+    if (current !== g) return;
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    for (const p of g.puppets.values()) { p.focus = !g.aerial && p.id === g.follow; p.update(dt, W.camera); }
+    updateFx(g, dt);
+    // a quién sigue la cámara (si se fue o todavía no apareció, el próximo que se vea)
+    let p = g.follow && g.puppets.get(g.follow);
+    if (!g.aerial && (!p || !p.shown)) { pickFirst(g); p = g.follow && g.puppets.get(g.follow); }
+    scene.team.follow(!g.aerial && p?.shown ? { x: p.x, z: p.z, yaw: p.yaw, y: 0 } : null);
+    if ((hudT += dt) >= 0.25) { hudT = 0; g.drawHud(); }
+    if ((heartT += dt) >= 0.4) { heartT = 0; flushHearts(g); }
+    if (serverNow() >= room.empieza + GAME_MS) { finishSpectate(g); return; }
+    g.raf = requestAnimationFrame(loop);
+  };
+  g.raf = requestAnimationFrame(loop);
+}
+
+/** Los jugadores en el orden de la pantalla: rojos y después azules, primero las personas */
+function specOrder(g) {
+  const r = g.room;
+  const list = [...r.todos].sort((a, b) => (a.bando === b.bando ? 0 : a.bando === 'rojo' ? -1 : 1) || (a.ia - b.ia));
+  return list.map((j) => g.puppets.get(j.uid)).filter((p) => p && p.shown);
+}
+function pickFirst(g) {
+  const list = specOrder(g);
+  if (!list.length) { g.follow = null; return; }
+  if (!list.some((p) => p.id === g.follow)) g.follow = list[0].id;
+}
+function nextPlayer(g, step) {
+  const list = specOrder(g);
+  if (!list.length) return;
+  if (g.aerial) setAerial(g, false);
+  const i = list.findIndex((p) => p.id === g.follow);
+  g.follow = list[(i + step + list.length) % list.length].id;
+  g.drawHud();
+}
+function setAerial(g, on) {
+  g.aerial = !!on;
+  if (!on) pickFirst(g);
+  g.drawHud();
+}
+function sendHeart(g) {
+  const p = !g.aerial && g.follow && g.puppets.get(g.follow);
+  if (!p || !p.shown || g.over) return;
+  g.pending.set(p.id, (g.pending.get(p.id) || 0) + 1);
+  g.sentHearts++;
+  heartOver(g, p, 1);
+  g.heartBtn?.classList.remove('pop');
+  void g.heartBtn?.offsetWidth;
+  g.heartBtn?.classList.add('pop');
+  g.drawHud();
+}
+/** Los corazones tocados se mandan juntos (uno por vez cada 1,6 s, como piden las reglas) */
+function flushHearts(g) {
+  if (!g.pending.size || g.flushing) return;
+  const [to, n] = g.pending.entries().next().value;
+  g.flushing = true;
+  g.sess.sendHearts(to, n).then((ok) => { if (ok) { const left = (g.pending.get(to) || 0) - n; if (left > 0) g.pending.set(to, left); else g.pending.delete(to); } })
+    .catch((e) => console.warn('Corazones', e.message))
+    .finally(() => { g.flushing = false; });
+}
+
+/** La pantalla del espectador: arriba reloj, marcador y cuántos miran; abajo a quién mirás, ◀ ▶, ❤️ y la vista aérea */
+function specHud(g) {
+  const stats = el('div.th-stats');
+  const exit = el('button.th-exit', { type: 'button', onclick: () => leaveSpectate(g), title: 'Dejar de mirar' }, 'Salir ✕');
+  const top = el('div#spec-hud', { 'aria-live': 'off' }, stats, exit);
+  const who = el('div.sb-who', { 'aria-live': 'polite' });
+  const prev = el('button.sb-arrow', { type: 'button', 'aria-label': 'Jugador anterior', onclick: () => nextPlayer(g, -1) }, '◀');
+  const next = el('button.sb-arrow', { type: 'button', 'aria-label': 'Jugador siguiente', onclick: () => nextPlayer(g, 1) }, '▶');
+  const heart = el('button.sb-heart', { type: 'button', 'aria-label': 'Mandarle un corazón', onclick: () => sendHeart(g) }, '❤️');
+  const view = el('button.btn.small.ghost.sb-view', { type: 'button', onclick: () => setAerial(g, !g.aerial) });
+  const help = TOUCH ? null : el('p.sb-help', {}, '← → cambiar de jugador · Espacio: ❤️ · V: vista aérea · Esc: salir');
+  const bar = el('div#spec-bar', {},
+    el('div.sb-tag', {}, '👁 Estás mirando'),
+    el('div.sb-row', {}, prev, who, next, heart),
+    view, help);
+  document.querySelector('#hud').append(top, bar);
+  g.heartBtn = heart;
+  g.hudEls = [top, bar];
+  g.drawHud = () => {
+    const left = Math.max(0, g.room.empieza + GAME_MS - serverNow());
+    const sec = Math.ceil(left / 1000);
+    const wait = g.room.empieza - serverNow();
+    stats.replaceChildren(
+      el('span.vh-time' + (sec <= 10 ? '.urgent' : ''), {}, wait > 0 ? `Empieza en ${Math.ceil(wait / 1000)}` : `⏱ ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`),
+      el('span.th-mine', { title: 'Bajas del equipo rojo' }, `🔴 ${g.score.red}`),
+      el('span.th-blue', { title: 'Bajas del equipo azul' }, `🔵 ${g.score.blue}`),
+      el('span.th-viewers', { title: 'Personas mirando la partida' }, `👁 ${Math.max(1, g.viewers)}`));
+    const p = !g.aerial && g.follow && g.puppets.get(g.follow);
+    const j = p && g.room.todos.find((x) => x.uid === p.id);
+    if (p && j) {
+      who.className = 'sb-who ' + (p.team === 'red' ? 'red' : 'blue');
+      who.replaceChildren(
+        el('span.sb-badge', { 'aria-hidden': 'true' }, j.ia ? '🤖' : badge(j.jerarquia)),
+        el('span.sb-name', {}, j.alias),
+        el('small', {}, p.alive ? (p.team === 'red' ? 'Equipo rojo' : 'Equipo azul') : 'Eliminado · vuelve a su bandera'),
+        el('span.sb-hearts', { title: 'Corazones que recibió' }, `❤️ ${g.hearts[p.id] || 0}`));
+    } else {
+      who.className = 'sb-who';
+      who.replaceChildren(el('span.sb-name', {}, g.aerial ? 'Vista aérea' : 'Esperando a los jugadores…'),
+        el('small', {}, g.aerial ? 'Tocá ◀ ▶ para seguir a un jugador' : ''));
+    }
+    heart.disabled = !p;
+    heart.title = p ? `Mandarle un corazón a ${j?.alias || ''}` : 'Elegí un jugador para mandarle corazones';
+    view.textContent = g.aerial ? '🎯 Seguir a un jugador' : '🎥 Vista aérea';
+  };
+  g.drawHud();
+}
+
+/** Te vas antes del final */
+function leaveSpectate(g) {
+  if (current !== g) return;
+  stopSpectate(g);
+  g.done();
+}
+function stopSpectate(g) {
+  if (current !== g) return;
+  cancelAnimationFrame(g.raf);
+  flushHearts(g);
+  removeEventListener('keydown', g.onKey);
+  g.hudEls?.forEach((n) => n.remove());
+  g.scene.team.spectate(false);
+  document.body.classList.remove('spectating');
+  g.endMusic?.();
+  g.sess.leave();
+  cleanup(g);
+}
+/** Terminó la partida: resultados (con los corazones) y de vuelta a la lista de salas */
+function finishSpectate(g) {
+  if (current !== g || g.over) return;
+  g.over = true;
+  const r = g.sess.room() || g.room;
+  const red = g.score.red, blue = g.score.blue;
+  stopSpectate(g);
+  trackEvent('amigos_mirar_fin', { corazones: g.sentHearts });
+  const row = (j) => el('tr', {},
+    el('td', {}, j.ia ? '🤖 ' : [badge(j.jerarquia), ' '], j.alias),
+    el('td.num', {}, String(g.kills[j.uid] || 0)), el('td.num', {}, String(g.deaths[j.uid] || 0)), el('td.num', {}, String(g.hearts[j.uid] || 0)));
+  const top = Object.entries(g.hearts).sort((a, b) => b[1] - a[1])[0];
+  const fav = top && top[1] > 0 ? g.names[top[0]] : '';
+  modal({
+    title: red === blue ? '¡Empate!' : `🏆 Ganó el equipo ${red > blue ? 'rojo' : 'azul'}`,
+    body: el('div.voucher-intro.net-res', {},
+      el('div.net-res-cols', {}, resultTable(g, r, 'rojo', row), resultTable(g, r, 'azul', row)),
+      g.sentHearts ? el('p.help', {}, `Mandaste ${g.sentHearts} ${g.sentHearts === 1 ? 'corazón' : 'corazones'}. ❤️`) : null,
+      fav ? el('p.help', {}, '❤️ El preferido del público: ', el('strong', {}, fav), '.') : null,
+      el('p.help', {}, 'Cuando la sala vuelva a esperar jugadores, vas a poder entrar desde la lista para jugar la próxima.')),
+    actions: [{ label: 'Ver las salas', onClick: (cl) => cl() }],
+    closeButton: true,
+    onClose: () => g.done(),
+  });
+}
+
 /** Para las pruebas automáticas en la PC */
-if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__vpNet = () => current && { puppets: [...current.puppets.values()].map((p) => ({ id: p.id, alias: p.alias, team: p.team, shown: p.shown, x: r2(p.x), z: r2(p.z), alive: p.alive })), score: { ...current.score }, kills: { ...current.kills }, host: current.host, side: current.side };
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__vpNet = () => current && { puppets: [...current.puppets.values()].map((p) => ({ id: p.id, alias: p.alias, team: p.team, shown: p.shown, x: r2(p.x), z: r2(p.z), alive: p.alive })), score: { ...current.score }, kills: { ...current.kills }, host: current.host, side: current.side, spec: !!current.spec, hearts: { ...current.hearts }, viewers: current.viewers || 0, follow: current.follow || null, aerial: !!current.aerial };

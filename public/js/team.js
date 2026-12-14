@@ -233,6 +233,12 @@ export function setOnlineScore({ red, blue, mine, deaths }) {
   game.deaths = deaths;
   tick();
 }
+/** Cuántos espectadores miran la partida en línea (se muestra «👁 3» al lado del marcador) */
+export function setOnlineViewers(n) {
+  if (!game?.online || game.viewers === n) return;
+  game.viewers = n;
+  tick();
+}
 /** Termina la partida en línea desde afuera (la sala se cerró, o te fuiste) */
 export function endOnlineGame() {
   if (!game?.online) return;
@@ -359,7 +365,8 @@ function tick() {
   stats.replaceChildren(
     el('span.vh-time' + (s <= 10 && !game.over ? '.urgent' : ''), {}, `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`),
     el('span.th-mine', { title: blueMine ? 'Bajas del equipo rojo' : 'Bajas de tu equipo' }, `🔴 ${game.score.red}`),
-    el('span.th-blue' + (blueMine ? '.yours' : ''), { title: blueMine ? 'Bajas de tu equipo' : 'Bajas del equipo azul' }, `🔵 ${game.score.blue}`)
+    el('span.th-blue' + (blueMine ? '.yours' : ''), { title: blueMine ? 'Bajas de tu equipo' : 'Bajas del equipo azul' }, `🔵 ${game.score.blue}`),
+    game.viewers > 0 ? el('span.th-viewers', { title: game.viewers === 1 ? 'Una persona está mirando la partida' : `${game.viewers} personas están mirando la partida` }, `👁 ${game.viewers}`) : ''
   );
   exitBtn.hidden = game.over;
   // eliminado: hacia dónde y a cuántos metros está tu bandera; en el círculo de tu bandera: zona de baja;

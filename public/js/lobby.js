@@ -4,7 +4,8 @@
      Un link de invitación (?sala=ID) abre la sala directamente.
    - Hace falta cuenta con alias (cuenta.js); sin cuenta, el vestíbulo muestra cómo entrar o registrarse.
    - Vestíbulo: salas «Esperando jugadores» (nombre, admin con su insignia, candado si es privada, rojos y azules,
-     tiempo que queda) y «En juego» (bandos y marcador, solo para ver). «Crear sala»: nombre, pública o privada
+     tiempo que queda) y «En juego» (bandos, marcador, cuántos miran y, en las públicas, «👁 Mirar»: modo espectador
+     en netgame.js). «Crear sala»: nombre, pública o privada
      (con contraseña), 3 contra 3 o 6 contra 6 y espera de 2, 3 o 5 minutos.
    - Sala de espera: columnas Rojo y Azul con «Unirme», contador con la hora del servidor, chat, invitar por
      WhatsApp o copiar el link y, para el admin (coronita), sumar o quitar IA, echar, pública/privada y «Empezar ya».
@@ -22,6 +23,7 @@ let current = null; // { session, dlg } la sala abierta
 const EMOJIS = ['😀', '😂', '🤣', '😎', '😉', '😅', '😜', '🤔', '😬', '😱', '😡', '😭', '🥳', '😴', '😁', '👀',
   '👍', '👎', '👏', '🙌', '💪', '🤝', '🙏', '✌️', '🔥', '💥', '🎯', '🏆', '🥇', '⚔️', '🛡️', '👑', '❤️', '💙', '🎨', '⏱️', '🍺', '🧉', '⚡', '💀'];
 let onGameStart = null; // (session, room) → la partida (netgame.js)
+let onSpectate = null; // (roomId, done) → mirar una partida (netgame.js)
 
 const badge = (jer) => rankIcon(jer); // insignia de la jerarquía
 const fmtClock = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -32,8 +34,9 @@ const START_Q = new URLSearchParams(location.search);
 try { localStorage.removeItem(FLAG); } catch { /* sin almacenamiento */ }
 
 /** Arma el botón (si corresponde) y atiende los links de invitación. startGame(session, room): arranca la partida. */
-export function initLobby({ startGame } = {}) {
+export function initLobby({ startGame, spectate } = {}) {
   onGameStart = startGame || null;
+  onSpectate = spectate || null;
   const sala = /^[A-Za-z0-9_-]{6,24}$/.test(START_Q.get('sala') || '') ? START_Q.get('sala') : '';
   {
     btn = el('button#friends-btn', { type: 'button', onclick: () => openLobby() }, el('span.vb-icon', { 'aria-hidden': 'true' }, '👥'), 'Jugar online');
@@ -88,8 +91,23 @@ export function openLobby({ join = null, resume = null } = {}) {
       el('h3', {}, 'Esperando jugadores'), waiting,
       el('h3', {}, 'En juego'), playing);
     waiting.append(el('p.help', {}, 'Buscando salas…'));
-    const { watchRooms, sideCount, serverNow } = await online();
+    const { watchRooms, watchViewers, sideCount, serverNow, GAME_MS } = await online();
     let rooms = [];
+    // cuántos miran cada partida pública en juego (se escucha mientras se ve la lista)
+    const viewers = new Map(); // id → { off, n }
+    const syncViewers = () => {
+      const want = new Set((rooms || []).filter((r) => r.estado === 'juego' && !r.privada).map((r) => r.id));
+      for (const [id, v] of viewers) if (!want.has(id)) { v.off?.(); viewers.delete(id); }
+      for (const id of want) {
+        if (viewers.has(id)) continue;
+        const v = { off: null, n: 0 };
+        viewers.set(id, v);
+        watchViewers(id, (n) => {
+          v.n = n;
+          body.querySelectorAll(`.rc-viewers[data-id="${id}"]`).forEach((x) => { x.textContent = n ? `👁 ${n} mirando` : ''; });
+        }).then((off) => { if (viewers.get(id) === v) v.off = off; else off(); }).catch(() => {});
+      }
+    };
     const draw = () => {
       if (!rooms) { waiting.replaceChildren(el('p.voucher-err', {}, 'No se pudo cargar la lista de salas. Probá de nuevo en un rato.')); playing.replaceChildren(); return; }
       const w = rooms.filter((r) => r.estado === 'espera'), p = rooms.filter((r) => r.estado !== 'espera');
@@ -112,9 +130,14 @@ export function openLobby({ join = null, resume = null } = {}) {
             el('span.rc-time', { dataset: { fin: r.finEspera } }, left > 0 ? `Empieza en ${fmtClock(left)}` : 'Por empezar'),
             el('button.btn.small', { type: 'button', disabled: r.todos.length >= r.tamano * 2, onclick: () => enterRoom(r.id, { privada: r.privada, nombre: r.nombre }) },
               r.todos.length >= r.tamano * 2 ? 'Llena' : 'Entrar'))
-          : el('div.rc-go', {}, el('span.rc-score', {}, el('b.red', {}, r.marcador.rojo), ' – ', el('b.blue', {}, r.marcador.azul)), el('span.help', {}, 'Jugando')));
+          : el('div.rc-go', {}, el('span.rc-score', {}, el('b.red', {}, r.marcador.rojo), ' – ', el('b.blue', {}, r.marcador.azul)),
+            el('span.rc-viewers.help', { dataset: { id: r.id } }, viewers.get(r.id)?.n ? `👁 ${viewers.get(r.id).n} mirando` : ''),
+            !r.privada && onSpectate && r.estado === 'juego' && serverNow() < r.empieza + GAME_MS
+              ? el('button.btn.small', { type: 'button', title: 'Mirar la partida sin jugar', onclick: () => watch(r) }, '👁 Mirar')
+              : el('span.help', {}, r.privada ? '🔒 Jugando' : 'Jugando')));
     };
-    stop = await watchRooms((list) => { rooms = list; draw(); });
+    const offRooms = await watchRooms((list) => { rooms = list; syncViewers(); draw(); });
+    stop = () => { offRooms(); for (const v of viewers.values()) v.off?.(); viewers.clear(); };
     // los relojes de las tarjetas
     const clock = setInterval(() => {
       if (!body.isConnected) { clearInterval(clock); return; }
@@ -123,6 +146,32 @@ export function openLobby({ join = null, resume = null } = {}) {
         n.textContent = left > 0 ? `Empieza en ${fmtClock(left)}` : 'Por empezar';
       });
     }, 1000);
+  }
+
+  /* ---------- mirar una partida (espectador) ---------- */
+  async function watch(r) {
+    stop && stop(); stop = null;
+    body.replaceChildren(el('p.help', {}, 'Entrando a mirar la partida…'));
+    current.playing = true;
+    refreshLobbyButton();
+    dlg.box.parentElement.hidden = true;
+    const back = () => {
+      if (!current) return;
+      current.playing = false;
+      refreshLobbyButton();
+      if (!dlg.box.isConnected) { current = null; openLobby(); return; }
+      dlg.box.parentElement.hidden = false;
+      showList();
+    };
+    try {
+      await onSpectate(r.id, back);
+      trackEvent('amigos_mirar_entrar');
+    } catch (e) {
+      current.playing = false;
+      refreshLobbyButton();
+      dlg.box.parentElement.hidden = false;
+      body.replaceChildren(el('p.voucher-err', {}, e.message || 'No se pudo entrar a mirar.'), el('button.btn.ghost', { type: 'button', onclick: () => showList() }, 'Ver las salas'));
+    }
   }
 
   /* ---------- crear sala ---------- */

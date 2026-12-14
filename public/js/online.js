@@ -398,5 +398,81 @@ async function openRoom(id, me, { fresh }) {
   return api;
 }
 
+/* ---------- espectadores ---------- */
+// Cualquiera con cuenta puede mirar una partida pública en juego (las reglas lo permiten solo en las públicas).
+// Mientras mira queda anotado en /juego/{sala}/miran/{uid} con su alias (así los jugadores ven «👁 3» y saben de
+// quién son los corazones); al irse o cerrar la página, Firebase lo borra. Los corazones van a /juego/{sala}/fans
+// ({ de, a, n, t }: n corazones juntos), uno cada 1,5 segundos por espectador (las reglas lo controlan con /ritmo).
+
+/** Cuántos miran una sala en juego. cb(cantidad, { uid: alias }). Devuelve la función para dejar de mirar. */
+export async function watchViewers(id, cb) {
+  const { db, D } = await fbDb();
+  return D.onValue(D.ref(db, `juego/${id}/miran`), (s) => {
+    const who = {};
+    s.forEach((c) => { who[c.key] = c.val()?.alias || ''; });
+    cb(Object.keys(who).length, who);
+  }, () => cb(0, {}));
+}
+
+/** Empieza a mirar una sala en juego. Devuelve { me, room, onRoom(cb), sendHearts(uid, n), leave() } o lanza el motivo. */
+export async function spectateRoom(id) {
+  const me = await whoAmI();
+  const { db, D } = await fbDb();
+  await syncClock();
+  const r = await getRoom(id);
+  if (!r) throw new Error('Esa sala ya no existe.');
+  if (r.privada) throw new Error('Esta sala es privada: solo se pueden mirar las públicas.');
+  if (r.estado !== 'juego' || serverNow() > r.empieza + GAME_MS) throw new Error('Esa partida ya terminó. Elegí otra o esperá la próxima.');
+  if (r.jugadores.some((j) => j.uid === me.uid)) throw new Error('Estás jugando en esta sala.');
+  const myRef = D.ref(db, `juego/${id}/miran/${me.uid}`);
+  try {
+    await D.set(myRef, { alias: me.alias, clave: me.clave });
+  } catch (e) {
+    throw new Error('No se pudo entrar a mirar. Probá de nuevo.');
+  }
+  D.onDisconnect(myRef).remove().catch(() => {});
+  const offs = [];
+  let room = r, closed = false;
+  // si se corta la conexión, al volver se anota de nuevo
+  let wasOff = false;
+  offs.push(D.onValue(D.ref(db, '.info/connected'), (s) => {
+    if (!s.val()) { wasOff = true; return; }
+    if (!wasOff || closed) return;
+    wasOff = false;
+    D.onDisconnect(myRef).remove().catch(() => {});
+    D.set(myRef, { alias: me.alias, clave: me.clave }).catch(() => {});
+  }));
+  const handlers = [];
+  offs.push(D.onValue(D.ref(db, `salas/${id}`), (snap) => {
+    room = roomFrom(id, snap.val());
+    handlers.forEach((f) => { try { f(room); } catch (e) { console.error(e); } });
+  }));
+  let lastHeart = 0;
+  return {
+    me, id,
+    room: () => room,
+    /** cb(sala) cada vez que cambia (null: se borró) */
+    onRoom(cb) { handlers.push(cb); return () => handlers.splice(handlers.indexOf(cb), 1); },
+    /** Manda n corazones juntos a un jugador (o IA). Devuelve false si todavía no pasó el tiempo entre envíos. */
+    async sendHearts(to, n) {
+      if (closed || Date.now() - lastHeart < 1600) return false;
+      lastHeart = Date.now();
+      const key = D.push(D.ref(db, `juego/${id}/fans`)).key;
+      await D.update(D.ref(db), {
+        [`juego/${id}/fans/${key}`]: { de: me.uid, a: to, n: Math.max(1, Math.min(20, n | 0)), t: D.serverTimestamp() },
+        [`juego/${id}/ritmo/${me.uid}`]: D.serverTimestamp(),
+      });
+      return true;
+    },
+    async leave() {
+      if (closed) return;
+      closed = true;
+      offs.forEach((f) => { try { f(); } catch { /* ya estaba */ } });
+      D.onDisconnect(myRef).cancel().catch(() => {});
+      await D.remove(myRef).catch(() => {});
+    },
+  };
+}
+
 /** ¿Se puede empezar? Al menos uno en cada bando (persona o IA) */
 export const canStart = (r) => sideCount(r, 'rojo') > 0 && sideCount(r, 'azul') > 0;

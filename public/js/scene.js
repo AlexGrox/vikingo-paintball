@@ -3610,6 +3610,56 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     camera.position.y = Math.max(camera.position.y, standHeight(camera.position.x, camera.position.z) + 0.3);
     VIEW.camDist = camera.position.distanceTo(tpHead);
   }
+
+  /* ----- espectador de una partida en línea (netgame.js): la cámara sigue a un jugador desde atrás o mira la
+     cancha desde arriba, girando despacio. Se mueve suave de una a otra (al cambiar de jugador, se desliza). ----- */
+  const SPEC = { on: false, target: null, pos: new THREE.Vector3(), look: new THREE.Vector3(), yaw: 0, orbit: 0, ready: false };
+  const SPEC_CENTER = new THREE.Vector3(DIAMOND.cx, 0, DIAMOND.cz);
+  const specRay = new THREE.Raycaster();
+  const specWant = new THREE.Vector3(), specLook = new THREE.Vector3(), specHead = new THREE.Vector3(), specDir = new THREE.Vector3();
+  function updateSpec(dt) {
+    const T = SPEC.target;
+    if (T) {
+      // desde atrás y un poco arriba de su hombro, mirando hacia donde apunta (si algo se mete en el medio, se acerca)
+      SPEC.yaw += Math.atan2(Math.sin(T.yaw - SPEC.yaw), Math.cos(T.yaw - SPEC.yaw)) * Math.min(1, dt * 3);
+      const g = standHeight(T.x, T.z) + (T.y || 0);
+      specHead.set(T.x, g + 1.7, T.z);
+      specDir.set(Math.sin(SPEC.yaw) * 4.2, 1.3, Math.cos(SPEC.yaw) * 4.2);
+      let len = specDir.length();
+      specDir.divideScalar(len);
+      specRay.set(specHead, specDir);
+      specRay.far = len;
+      const block = specRay.intersectObjects(solids, false)[0];
+      if (block) len = Math.max(0.6, block.distance - 0.25);
+      specWant.copy(specHead).addScaledVector(specDir, len);
+      // los mástiles de las banderas son finitos (no frenan el rayo): si uno queda entre la cámara y el jugador (al
+      // salir, cada uno arranca delante de su bandera), la cámara se corre a un costado para que no lo tape
+      const bx = Math.sin(SPEC.yaw), bz = Math.cos(SPEC.yaw); // hacia atrás del jugador
+      const rx = bz, rz = -bx; // a su costado
+      const back = Math.hypot(specWant.x - T.x, specWant.z - T.z);
+      for (const b of [BASES.red, BASES.blue]) {
+        const along = (b.x - T.x) * bx + (b.z - T.z) * bz, side = (b.x - T.x) * rx + (b.z - T.z) * rz;
+        if (along < 0.3 || along > back + 0.6 || Math.abs(side) > 0.55) continue;
+        const shift = Math.max(-2.5, Math.min(2.5, (side + (side >= 0 ? -0.6 : 0.6)) * back / Math.max(0.5, along)));
+        specWant.x += rx * shift; specWant.z += rz * shift;
+      }
+      specWant.y = Math.max(specWant.y, standHeight(specWant.x, specWant.z) + 0.4);
+      // mirando un poco hacia abajo: el jugador queda en el medio de la pantalla (no tapado por la barra de abajo)
+      specLook.set(T.x - Math.sin(SPEC.yaw) * 3.5, g + 0.8, T.z - Math.cos(SPEC.yaw) * 3.5);
+    } else {
+      // la cancha entera desde arriba, dando la vuelta muy despacio (una vuelta cada 2 minutos)
+      SPEC.orbit += dt * (Math.PI * 2 / 120);
+      specWant.set(SPEC_CENTER.x + Math.sin(SPEC.orbit) * 30, 24, SPEC_CENTER.z + Math.cos(SPEC.orbit) * 30);
+      specLook.copy(SPEC_CENTER);
+    }
+    if (!SPEC.ready) { SPEC.ready = true; SPEC.pos.copy(specWant); SPEC.look.copy(specLook); }
+    const k = 1 - Math.exp(-dt * (T ? 5 : 2));
+    SPEC.pos.lerp(specWant, k);
+    SPEC.look.lerp(specLook, k);
+    camera.position.copy(SPEC.pos);
+    camera.lookAt(SPEC.look);
+  }
+
   function startWalk() {
     if (WALK.active) return true;
     if (mode !== 'home' || tween || navigating) return false;
@@ -3732,9 +3782,10 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     pointerActive = true;
     pointerDirty = true;
   }
-  const onMove = (e) => mode === 'home' && !WALK.active && setPointer(e);
+  const onMove = (e) => mode === 'home' && !WALK.active && !SPEC.on && setPointer(e);
   const onLeave = () => { if (!WALK.active) { crosshair.classList.remove('visible'); setLinkTip(null); } };
   const onDown = (e) => {
+    if (SPEC.on) return; // mirando una partida no se dispara
     if (WALK.active) { // recorriendo el campo: se dispara al centro (con el ratón; en el móvil, con la palanca derecha)
       if (e.pointerType === 'mouse' && e.button === 0) walkFire();
       return;
@@ -4042,6 +4093,8 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
         if (mode === 'home') { parallax.x = parallax.y = 0; pointerDirty = true; }
         done.resolve(true);
       }
+    } else if (mode === 'home' && SPEC.on) {
+      updateSpec(dt);
     } else if (mode === 'home' && WALK.active) {
       updateWalk(dt);
     } else if (mode === 'home') {
@@ -4057,7 +4110,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     }
     camera.updateMatrixWorld();
 
-    if (mode === 'home' && !tween) {
+    if (mode === 'home' && !tween && !SPEC.on) {
       if (WALK.active) {
         // la mira va al centro; se recalcula a qué apunta unas 15 veces por segundo (basta para la marcadora y el resalte)
         pointer.set(0, 0);
@@ -4359,6 +4412,24 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       },
       /** En línea: las IA (la anfitriona las mueve) */
       squad,
+      /** Espectador de una partida en línea: la cancha con su cinta, sin jugarla; la cámara la maneja follow() */
+      spectate(on) {
+        if (on === SPEC.on) return;
+        SPEC.on = !!on;
+        SPEC.target = null;
+        SPEC.ready = false;
+        squad.showCourse(SPEC.on);
+        links.setQuiet(SPEC.on);
+        runner.setEnabled(!SPEC.on);
+        navLocked = SPEC.on;
+        crosshair.classList.remove('visible', 'target', 'enemy');
+        setLinkTip(null);
+        if (!SPEC.on) { camera.position.copy(HOME_POS); camera.quaternion.copy(homeQ); }
+      },
+      /** Espectador: a quién sigue la cámara ({ x, z, yaw, y } con yaw hacia donde mira) o null = vista aérea */
+      follow(t) {
+        SPEC.target = t;
+      },
       /** Pausa: los jugadores de la computadora se quedan quietos y no tiran */
       setPaused(on) {
         team.paused = !!on;

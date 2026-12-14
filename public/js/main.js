@@ -328,6 +328,8 @@ async function start() {
   initLobby({
     startGame: (session, room, done) => import('./netgame.js').then((m) => m.startNetGame({ session, room, done, getScene: () => scene, walkMode, startMusic, endMusic, dismissWelcome }))
       .catch((e) => { console.warn('Partida en línea no disponible', e); done(); }),
+    // mirar una partida pública sin jugar (si no se puede, el error se muestra en el vestíbulo)
+    spectate: (roomId, done) => import('./netgame.js').then((m) => m.startSpectate({ roomId, done, getScene: () => scene, dismissWelcome, startMusic, endMusic })),
   });
 
   // resumen de disparos de la visita: un solo evento al salir o cambiar de pestaña (no uno por disparo)

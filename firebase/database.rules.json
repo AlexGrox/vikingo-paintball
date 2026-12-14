@@ -214,7 +214,7 @@
     },
     "juego": {
       "$sala": {
-        ".read": "auth != null && root.child('salas').child($sala).child('jugadores').child(auth.uid).exists()",
+        ".read": "auth != null && (root.child('salas').child($sala).child('jugadores').child(auth.uid).exists() || (auth.token.email_verified == true && root.child('salas').child($sala).exists() && root.child('salas').child($sala).child('privada').val() != true))",
         ".write": "auth != null && !newData.exists() && (!newData.parent().parent().child('salas').child($sala).exists() || root.child('salas').child($sala).child('admin').val() == auth.uid)",
         "pos": {
           "$id": {
@@ -235,6 +235,48 @@
           "$uid": {
             ".write": "auth != null && $uid == auth.uid && root.child('salas').child($sala).child('jugadores').child(auth.uid).exists()",
             ".validate": "newData.isNumber()"
+          }
+        },
+        "miran": {
+          "$uid": {
+            ".write": "auth != null && $uid == auth.uid && (!newData.exists() || (auth.token.email_verified == true && root.child('salas').child($sala).exists() && root.child('salas').child($sala).child('privada').val() != true && root.child('salas').child($sala).child('estado').val() == 'juego' && !root.child('salas').child($sala).child('jugadores').child(auth.uid).exists()))",
+            ".validate": "newData.hasChildren(['alias', 'clave']) && newData.child('clave').isString() && root.child('alias').child(newData.child('clave').val()).val() == $uid && newData.child('alias').val().toLowerCase().replace('á', 'a').replace('é', 'e').replace('í', 'i').replace('ó', 'o').replace('ú', 'u').replace('ü', 'u').replace('ñ', 'n') == newData.child('clave').val()",
+            "alias": {
+              ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 16"
+            },
+            "clave": {
+              ".validate": "newData.isString() && newData.val().length <= 16"
+            },
+            "$otro": {
+              ".validate": false
+            }
+          }
+        },
+        "fans": {
+          "$k": {
+            ".write": "auth != null && !data.exists() && newData.child('de').val() == auth.uid && root.child('juego').child($sala).child('miran').child(auth.uid).exists() && root.child('salas').child($sala).child('estado').val() == 'juego'",
+            ".validate": "newData.hasChildren(['de', 'a', 'n', 't']) && newData.child('t').val() == now && newData.parent().parent().child('ritmo').child(auth.uid).val() == now",
+            "de": {
+              ".validate": "newData.isString()"
+            },
+            "a": {
+              ".validate": "newData.isString() && newData.val() != auth.uid && (root.child('salas').child($sala).child('jugadores').child(newData.val()).exists() || root.child('salas').child($sala).child('ia').child(newData.val()).exists())"
+            },
+            "n": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 20"
+            },
+            "t": {
+              ".validate": "newData.isNumber()"
+            },
+            "$otro": {
+              ".validate": false
+            }
+          }
+        },
+        "ritmo": {
+          "$uid": {
+            ".write": "auth != null && $uid == auth.uid",
+            ".validate": "newData.val() == now && (!data.exists() || newData.val() >= data.val() + 1400)"
           }
         }
       }
