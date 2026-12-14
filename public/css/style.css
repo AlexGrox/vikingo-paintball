@@ -1194,6 +1194,22 @@ table.games-table td.num { text-align: right; font-variant-numeric: tabular-nums
   #team-btn::after, #friends-btn::after { animation-duration: 1.43s !important; animation-iteration-count: infinite !important; }
 }
 #friends-btn[hidden], body.in-section #friends-btn, body.walking #friends-btn { display: none; }
+/* Celular: los dos botones de jugar no tapan los carteles del menú.
+   Parado: uno al lado del otro, justo debajo de los carteles (--signs-bottom lo calcula la escena según la pantalla).
+   Acostado: arriba, uno debajo del otro y más chicos, en el hueco entre los carteles del medio (más abajo los taparía la bienvenida). */
+@media (pointer: coarse), (max-width: 760px) {
+  body:not(.walking) #team-btn, #friends-btn { font-size: 13px; letter-spacing: .05em; padding: 6px 13px 6px 9px; gap: 6px; }
+  body:not(.walking) #team-btn .vb-icon, #friends-btn .vb-icon { font-size: 16px; }
+  #friends-btn { top: calc(var(--admin-h) + max(18px, env(safe-area-inset-top)) + 48px); }
+}
+@media (pointer: coarse) and (orientation: portrait), (max-width: 760px) and (orientation: portrait) {
+  body:not(.walking) #team-btn, #friends-btn {
+    top: max(calc(var(--admin-h) + max(18px, env(safe-area-inset-top))), calc(var(--signs-bottom, 0px) + 24px));
+    letter-spacing: .04em; padding: 8px 12px 8px 9px;
+  }
+  body:not(.walking) #team-btn { left: calc(50% - 10px); transform: translateX(-100%); }
+  #friends-btn { left: calc(50% + 10px); transform: none; }
+}
 .lobby-modal { min-height: min(640px, calc(100vh - 32px)); }
 .lobby h3 { font-family: var(--font-ui); letter-spacing: .06em; text-transform: uppercase; font-size: 18px; margin: 18px 0 8px; color: var(--accent); }
 .lobby-top { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }

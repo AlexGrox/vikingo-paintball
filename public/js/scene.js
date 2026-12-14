@@ -3202,6 +3202,13 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       b.pivot.position.set(x, beamY, -DEPTH);
       b.rig.scale.setScalar(bw);
     });
+    // dónde terminan los carteles en la pantalla (px desde arriba): en el celular los botones de jugar van justo debajo
+    // (style.css, --signs-bottom) para no taparlos. Borde de abajo del cartel: soga + alto del cartel, por su escala
+    if (boards.length) {
+      const bottomY = beamY - (0.18 + 1 / BOARD_RATIO) * bw;
+      const ndc = Math.tan(Math.atan((bottomY - camY) / DEPTH) - HOME_PITCH) / tanHalf;
+      document.documentElement.style.setProperty('--signs-bottom', `${Math.round(((1 - ndc) / 2) * h)}px`);
+    }
 
     /* ----- logo colgante desde el tronco principal, en el centro de la torre ----- */
     shield.pivot.position.set(0, beamY, -DEPTH + 0.36);
