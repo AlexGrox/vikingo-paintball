@@ -1356,6 +1356,9 @@ table.games-table td.num { text-align: right; font-variant-numeric: tabular-nums
 @keyframes heart-pop { 40% { transform: scale(1.25); } }
 #spec-bar .sb-help { margin: 0; font-size: 12px; opacity: .7; }
 body.spectating #team-btn, body.spectating #friends-btn, body.spectating #btn-walk, body.spectating .hint, body.spectating .welcome, body.spectating #legal-strip { display: none !important; }
+/* mirando no se dispara: se ve el puntero del mouse para tocar los botones (en la portada lo reemplaza la mira) */
+body.spectating #home.has-scene, body.spectating #home.has-scene #scene { cursor: default; }
+body.spectating #crosshair { display: none; }
 body.spectating .hud-tools { bottom: auto; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); }
 @media (pointer: coarse) {
   #spec-bar { grid-auto-flow: column; align-items: center; padding: 6px 8px; gap: 8px; border-radius: 14px; }
