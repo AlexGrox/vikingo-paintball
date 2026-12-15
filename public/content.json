@@ -347,8 +347,8 @@
     },
     "ranking": {
       "label": "RANKING",
-      "title": "Ranking de la horda",
-      "subtitle": "Los guerreros más temidos del campo. ¿Serás el próximo Jarl?",
+      "title": "Ranking",
+      "subtitle": "Aquí quedan registradas tus partidas jugadas en el campo real y también en el virtual",
       "cover": "",
       "blocks": [
         {
@@ -727,5 +727,5 @@
       ]
     }
   },
-  "updatedAt": "2026-12-13T18:21:36.028Z"
+  "updatedAt": "2026-12-15T01:24:33.849Z"
 }
