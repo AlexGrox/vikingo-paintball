@@ -185,6 +185,8 @@ function rankingTabs(content) {
   });
   content.append(bar, panes.cancha, panes.juego);
   open(location.hash === '#juego' ? 'juego' : 'cancha', false);
+  // el ranking del juego tarda unos segundos en llegar de la planilla: se pide ya, aunque se esté mirando «En la cancha»
+  if (!store.editing) import('./rankjuego.js').then((m) => m.prefetch('mes')).catch(() => {});
   // ya en el Ranking, un enlace a «#juego» (o atrás/adelante) cambia de pestaña
   const onHash = () => {
     if (!bar.isConnected) { removeEventListener('hashchange', onHash); removeEventListener('popstate', onHash); return; }

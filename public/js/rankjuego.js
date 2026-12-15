@@ -11,7 +11,37 @@ import { aliasKey } from './fb.js';
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const n = (v) => Number(v || 0).toLocaleString('es-AR');
-const cache = {}; // vista → respuesta (mientras dure la visita)
+const cache = {}; // vista → respuesta ya llegada (mientras dure la visita)
+const pending = {}; // vista → pedido en curso
+const SAVE_KEY = 'vp-rk-'; // + vista: el último ranking visto en este navegador (se muestra al instante mientras llega el nuevo)
+const SAVE_MS = 30 * 24 * 3600 * 1000;
+
+/** Pide el ranking a la planilla (una sola vez por vista aunque lo pidan varios) y lo guarda en el navegador */
+function load(vista) {
+  if (cache[vista]) return Promise.resolve(cache[vista]);
+  if (!pending[vista]) {
+    pending[vista] = gameRanking(vista).then((r) => {
+      cache[vista] = r;
+      try { localStorage.setItem(SAVE_KEY + vista, JSON.stringify({ at: Date.now(), r })); } catch { /* sin almacenamiento */ }
+      return r;
+    }).finally(() => { delete pending[vista]; });
+  }
+  return pending[vista];
+}
+/** Adelanta el pedido (al abrir la sección Ranking, antes de tocar «En el juego»): la planilla tarda unos segundos */
+export function prefetch(vista = 'mes') {
+  load(vista).catch(() => { /* se reintenta al abrir la pestaña */ });
+}
+/** El último ranking guardado de esa vista (el del mes, solo si es de este mes) */
+function saved(vista) {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY + vista));
+    if (!s || !s.r || Date.now() - s.at > SAVE_MS) return null;
+    const d = new Date(), mes = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}`;
+    if (vista === 'mes' && String(s.r.mes) !== mes) return null;
+    return s.r;
+  } catch { return null; }
+}
 
 /** «3 h 05 min», «12 min» */
 export function fmtTime(secs) {
@@ -35,15 +65,21 @@ export function gameRankingPanel() {
   async function show(vista) {
     current = vista;
     views.forEach(([k], i) => btns[i].setAttribute('aria-pressed', String(k === vista)));
-    body.replaceChildren(el('p.help', {}, 'Cargando el ranking…'));
+    if (cache[vista]) { body.replaceChildren(...render(cache[vista])); return; }
+    // mientras llega el ranking nuevo, el último que se vio en este navegador (con el aviso «Actualizando…»)
+    const old = saved(vista);
+    const note = el('p.help.rk-updating', {}, old ? 'Actualizando…' : 'Cargando el ranking…');
+    body.replaceChildren(note, ...(old ? render(old) : []));
     try {
-      const r = cache[vista] || (cache[vista] = await gameRanking(vista));
+      const r = await load(vista);
       if (current !== vista) return;
-      body.replaceChildren(...render(r));
+      if (old && old.actualizado === r.actualizado) note.remove(); // no cambió nada: queda la que ya se ve
+      else body.replaceChildren(...render(r));
     } catch (e) {
-      delete cache[vista];
       if (current !== vista) return;
-      body.replaceChildren(el('p.voucher-err', {}, e.message), el('button.link-btn', { type: 'button', onclick: () => show(vista) }, 'Probar de nuevo'));
+      const retry = el('button.link-btn', { type: 'button', onclick: () => show(vista) }, 'Probar de nuevo');
+      if (old) note.replaceChildren('No se pudo actualizar: es el último ranking que viste. ', retry);
+      else body.replaceChildren(el('p.voucher-err', {}, e.message), retry);
     }
   }
   show('mes');
