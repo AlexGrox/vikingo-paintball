@@ -169,6 +169,7 @@ async function goHome() {
   }
   document.body.classList.remove('in-section');
   home.inert = false;
+  if (!scene && loader.isConnected) loader.classList.remove('done'); // entró directo a una sección y el campo todavía carga
   if (wasInSection) trackPage('/', document.title);
 }
 
@@ -248,7 +249,20 @@ async function start() {
     navigate(key, (key && m[2]) || '');
   });
 
-  // Escena 3D (antes de enrutar, para que la primera sección ya aparezca en su estación)
+  // Entrada directa a una sección (/ranking/, /reservas/… desde Google, un enlace o escribiendo la dirección):
+  // la sección se muestra ya, sin esperar el campo 3D, que termina de cargar detrás y después se coloca en su estación
+  const initialKey = keyFromUrl();
+  const directEntry = !!(initialKey && store.content.sections[initialKey]);
+  if (directEntry) {
+    history.replaceState(null, '', urlFor(initialKey) + keptFrag());
+    document.body.classList.add('in-section');
+    home.inert = true;
+    navOrigin = 'entrada_directa';
+    showPanel(initialKey);
+    loader.classList.add('done');
+  }
+
+  // Escena 3D
   try {
     scene = await sceneModule.then((m) =>
       m.createScene({
@@ -290,18 +304,12 @@ async function start() {
     home.classList.add('no-webgl');
   }
 
-  // Entrada directa a una sección (/tienda/ o #/tienda): colocar la cámara allí sin viaje
-  const initialKey = keyFromUrl();
-  if (scene && initialKey && store.content.sections[initialKey]) {
-    history.replaceState(null, '', urlFor(initialKey) + keptFrag());
-    document.body.classList.add('in-section');
-    home.inert = true;
-    if (!isPageOnly(initialKey)) {
+  if (directEntry) {
+    // con el campo ya listo, la cámara a la estación de la sección abierta (sin viaje), si sigue en una
+    if (scene && shownKey && !panel.hidden && !isPageOnly(shownKey)) {
       cameraAway = true;
-      await scene.goTo(initialKey, { instant: true });
+      await scene.goTo(shownKey, { instant: true });
     }
-    navOrigin = 'entrada_directa'; // llegó desde Google, un enlace compartido o escribiendo la dirección
-    showPanel(initialKey);
   } else {
     route();
   }
