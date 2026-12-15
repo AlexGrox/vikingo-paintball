@@ -59,7 +59,8 @@ button { font: inherit; color: inherit; }
 .board-label {
   position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center;
   transform-origin: 50% 50%; white-space: nowrap; line-height: 1; padding-top: 0.06em;
-  font-family: 'Germania One', Impact, serif; text-transform: uppercase; color: rgb(48, 22, 10);
+  font-family: 'Germania One', Impact, serif; text-transform: uppercase; color: rgb(36, 15, 6);
+  -webkit-text-stroke: 0.035em rgb(36, 15, 6); /* letra más gruesa: se lee mejor en el celular */
   text-shadow: 0 0 0.05em rgba(110, 58, 26, .8), 0 0 0.2em rgba(150, 92, 48, .55);
 }
 body.in-section #board-labels { display: none; }

@@ -2928,6 +2928,7 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
     const W = canvas.clientWidth, H = canvas.clientHeight;
     camera.getWorldDirection(lf);
     const hN = 1 / BOARD_RATIO;
+    let common = Infinity; // todos los nombres con la misma letra: la del que menos entra
     for (const b of boards) {
       b.mesh.updateWorldMatrix(true, false);
       // centro, borde derecho y borde superior de la cara frontal, proyectados a la pantalla
@@ -2942,13 +2943,14 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
       const rx = (lr.x + 1) * W / 2 - x, ry = (1 - lr.y) * H / 2 - y;
       const ux = (lu.x + 1) * W / 2 - x, uy = (1 - lu.y) * H / 2 - y;
       const w = Math.hypot(rx, ry) * 2, h = Math.hypot(ux, uy) * 2;
-      const size = Math.min(h * 0.575, (w * 0.8) / b.emPerChar); // mismas proporciones que drawBoard
+      // la letra llena más el cartel que la del texto 3D (en el celular tiene que leerse bien)
+      common = Math.min(common, h * 0.7, (w * 0.9) / b.emPerChar);
       const st = b.labelEl.style;
       st.width = w.toFixed(1) + 'px';
       st.height = h.toFixed(1) + 'px';
-      st.fontSize = size.toFixed(1) + 'px';
       st.transform = `translate(${(x - w / 2).toFixed(1)}px, ${(y - h / 2).toFixed(1)}px) rotate(${Math.atan2(ry, rx).toFixed(4)}rad)`;
     }
+    if (common < Infinity) labelLayer.style.fontSize = common.toFixed(1) + 'px';
   }
 
   // escudo
@@ -3193,20 +3195,24 @@ export async function createScene({ canvas, crosshair, content, onSectionHit, on
 
     /* ----- carteles: la mitad a cada lado de la torre, colgados del tronco ----- */
     const nL = Math.floor(n / 2), nR = n - nL;
-    const xin = tw + W * 0.035, xout = Math.min(W * 0.97, 11);
+    // celular parado: los carteles ocupan casi todo el tronco y cuelgan por delante de los postes de la torre
+    // (más grandes y legibles); solo queda libre el centro, donde cuelgan las cadenas del escudo
+    const overTower = aspect < 0.8;
+    const xin = overTower ? Rs * 0.5 : tw + W * 0.035, xout = Math.min(W * 0.97, 11);
+    const signZ = overTower ? pw / 2 + 0.1 : 0; // adelante de los postes y del tronco
     const slotL = nL ? (xout - xin) / nL : 0, slotR = (xout - xin) / nR;
     const slot = Math.min(nL ? slotL : slotR, slotR);
     const bw = clamp(slot * mix(0.96, 0.8), 0.5, 2.6); // en el celular los carteles casi se tocan: más grandes y legibles
     boards.forEach((b, i) => {
       const x = i < nL ? -xout + slotL * (i + 0.5) : xin + slotR * (i - nL + 0.5);
-      b.pivot.position.set(x, beamY, -DEPTH);
+      b.pivot.position.set(x, beamY, -DEPTH + signZ);
       b.rig.scale.setScalar(bw);
     });
     // dónde terminan los carteles en la pantalla (px desde arriba): en el celular los botones de jugar van justo debajo
     // (style.css, --signs-bottom) para no taparlos. Borde de abajo del cartel: soga + alto del cartel, por su escala
     if (boards.length) {
       const bottomY = beamY - (0.18 + 1 / BOARD_RATIO) * bw;
-      const ndc = Math.tan(Math.atan((bottomY - camY) / DEPTH) - HOME_PITCH) / tanHalf;
+      const ndc = Math.tan(Math.atan((bottomY - camY) / (DEPTH - signZ)) - HOME_PITCH) / tanHalf;
       document.documentElement.style.setProperty('--signs-bottom', `${Math.round(((1 - ndc) / 2) * h)}px`);
     }
 
